@@ -29,7 +29,7 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Stopwatch**: Count-up timer for open-ended activities (v1.15+).
 
 ### 🍳 Kitchen & Cooking
-- **Grill Master**: Steak doneness presets for different food with optional flip reminders (v1.19+). 
+- **Grill Master**: Multi-timer grill dashboard with 12 food presets, custom timers, and inline duration editing (v1.19.2).
 - **Multi-Timer Dashboard**: Run multiple independent timers simultaneously for complex cooking tasks (v1.15+).
 - **Fix (v1.15.4)**: Resolved an issue where the dashboard was hidden by the main timer.
 
@@ -120,7 +120,7 @@ Check out our **[Deployment Guide](DEPLOYMENT.md)** for easy instructions on how
 I've added a version log to the console. 
 1. Open Developer Tools (F12 or Right Click -> Inspect).
 2. Go to the "Console" tab.
-3. Look for the message: `Pomodoro Timer v1.4.0 - Loaded`.
+3. Look for the message: `Pomodoro Timer v1.19.2 (Build ...) - Loaded`.
 
 **How do I clear the cache for localhost?**
 Browsers sometimes hold onto old files. To force a refresh:
@@ -211,7 +211,7 @@ We have a comprehensive plan to evolve this tool into a productivity powerhouse.
     - [x] **Micro-Break**: Quick 1-minute rest timer (v1.15+).
     - [x] **Interval Training**: Customizable work/rest cycles for fitness (v1.15+).
     - [x] **Stopwatch**: Count-up timer for open-ended activities (v1.15+).
-    - [x] **Grill Master**: Steak doneness presets with flip reminders (v1.15+).
+    - [x] **Grill Master**: Multi-timer grill dashboard with food presets and custom timers (v1.19.2).
     - [x] **Multi-Timer Dashboard**: Run multiple independent timers simultaneously. Now supports **Inline Editing** (click time to change) and distinct visual styles (v1.16+).
     - [x] **Deadline Timer**: Track time remaining until a specific deadline.
     - [x] **Sharing Turns (Children)**: Turn-based timer for items, featuring name display, overtime counting, and configurable auto-transition (v1.16+).
@@ -251,7 +251,7 @@ This repository uses `just` to enforce standards.
 - **AI-Agent Ready**: Follows rules defined in the `.agent/rules` directory.
 
 ### 🧪 Automated Testing (v1.18+)
-- **Comprehensive Test Suite**: 22 Playwright tests covering all core and specialty modes (Focus, Health, Sport, Kitchen, Utility, Family).
+- **Comprehensive Test Suite**: 25 Playwright tests covering all core and specialty modes (Focus, Health, Sport, Kitchen, Utility, Family).
 - **Environment Stability**: Optimized for execution in high-resource environments (e.g., WSL2) with specialized stability handling for CSS transitions.
 - **Regression Prevention**: Automated verification of:
     - High-precision timestamp-based timers.

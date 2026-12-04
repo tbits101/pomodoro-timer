@@ -29,14 +29,6 @@ test.describe('Kitchen Mode Tests', () => {
         await expect(timerCards).toHaveCount(2);
         await expect(timerCards.nth(1).locator('.timer-digits')).toHaveText('03:00');
     });
-
-    test('should run Grill Master', async ({ page }) => {
-        await page.click('button[data-mode="grill"]', { force: true });
-        await expect(page.locator('#grill-presets')).toBeVisible();
-
-        await page.click('.steak-btn[data-time="6"]'); // Medium (6 mins)
-        await expect(page.locator('#time-display')).toHaveText('06:00');
-    });
 });
 
 test.describe('Utility Mode Tests', () => {
