@@ -7,7 +7,7 @@
     <title>Focus Timer</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#ba4949">
@@ -16,177 +16,406 @@
 </head>
 
 <body>
-    <div class="container">
-        <div class="glass-card">
-            <button id="settings-btn" class="btn icon-btn settings-corner-btn" aria-label="Settings">
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path
-                        d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.1a2 2 0 0 1-1-1.72v-.51a2 2 0 0 1 1-1.74l-.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z">
-                    </path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-            </button>
-            <h1 class="title" id="title-display">Focus</h1>
+    <div class="app-shell">
+        <!-- Primary Activity Navigation -->
+        <aside class="app-nav glass-surface" aria-label="Activity Categories">
+            <div class="nav-brand">
+                <span class="brand-dot" aria-hidden="true"></span>
+                <span class="brand-name">Focus Timer</span>
+            </div>
 
-            <nav class="category-nav">
-                <button class="category-btn active" data-category="focus">Focus</button>
-                <button class="category-btn" data-category="health">Health</button>
-                <button class="category-btn" data-category="sport">Sport</button>
-                <button class="category-btn" data-category="kitchen">Kitchen</button>
-                <button class="category-btn" data-category="utility">Utility</button>
-                <button class="category-btn" data-category="family">Family</button>
+            <nav class="category-nav" aria-label="Activities">
+                <button class="category-btn active" data-category="focus" type="button">
+                    <span class="category-icon" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="9"></circle>
+                            <circle cx="12" cy="12" r="4"></circle>
+                            <line x1="12" y1="2" x2="12" y2="5"></line>
+                        </svg>
+                    </span>
+                    <span class="category-label">Focus</span>
+                    <span class="category-running-dot" aria-hidden="true"></span>
+                </button>
+                <button class="category-btn" data-category="health" type="button">
+                    <span class="category-icon" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"></path>
+                        </svg>
+                    </span>
+                    <span class="category-label">Health</span>
+                    <span class="category-running-dot" aria-hidden="true"></span>
+                </button>
+                <button class="category-btn" data-category="sport" type="button">
+                    <span class="category-icon" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                        </svg>
+                    </span>
+                    <span class="category-label">Sport</span>
+                    <span class="category-running-dot" aria-hidden="true"></span>
+                </button>
+                <button class="category-btn" data-category="kitchen" type="button">
+                    <span class="category-icon" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"></path>
+                        </svg>
+                    </span>
+                    <span class="category-label">Kitchen</span>
+                    <span class="category-running-dot" aria-hidden="true"></span>
+                </button>
+                <button class="category-btn" data-category="utility" type="button">
+                    <span class="category-icon" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="13" r="8"></circle>
+                            <path d="M12 9v4l2 2"></path>
+                            <path d="M5 3 2 6"></path>
+                            <path d="m22 6-3-3"></path>
+                        </svg>
+                    </span>
+                    <span class="category-label">Utility</span>
+                    <span class="category-running-dot" aria-hidden="true"></span>
+                </button>
+                <button class="category-btn" data-category="family" type="button">
+                    <span class="category-icon" aria-hidden="true">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                            <circle cx="9" cy="7" r="4"></circle>
+                            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                        </svg>
+                    </span>
+                    <span class="category-label">Family</span>
+                    <span class="category-running-dot" aria-hidden="true"></span>
+                </button>
             </nav>
 
+            <!-- Secondary Navigation (Desktop Sidebar Footer / Mobile Header Mirror) -->
+            <div class="nav-secondary">
+                <button id="history-btn" class="secondary-nav-btn" type="button">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                        <path d="M3 3v5h5"></path>
+                        <path d="M12 7v5l4 2"></path>
+                    </svg>
+                    <span>History</span>
+                </button>
+                <button id="settings-btn" class="secondary-nav-btn" type="button" aria-label="Settings">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.1a2 2 0 0 1-1-1.72v-.51a2 2 0 0 1 1-1.74l-.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+                        <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                    <span>Settings</span>
+                </button>
+            </div>
+        </aside>
+
+        <!-- Contextual Main Workspace -->
+        <main class="workspace glass-card" id="main-workspace">
+            <!-- Contextual Workspace Header -->
+            <header class="workspace-header">
+                <div class="workspace-context">
+                    <span id="category-badge" class="category-badge">Focus</span>
+                    <h1 class="title" id="title-display">Focus</h1>
+                    <p id="category-subtitle" class="category-subtitle">Deep work, structured breaks &amp; task queue</p>
+                </div>
+                <div class="mobile-secondary-actions">
+                    <button id="mobile-history-btn" class="btn icon-btn-ghost" type="button" aria-label="View History" title="History">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                            <path d="M3 3v5h5"></path>
+                            <path d="M12 7v5l4 2"></path>
+                        </svg>
+                    </button>
+                    <button id="mobile-settings-btn" class="btn icon-btn-ghost" type="button" aria-label="Settings" title="Settings">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.1a2 2 0 0 1-1-1.72v-.51a2 2 0 0 1 1-1.74l-.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                        </svg>
+                    </button>
+                </div>
+            </header>
+
+            <!-- Active Background Timer Banner (visible when navigating away from a running timer) -->
+            <div id="active-timer-banner" class="active-timer-banner hidden" role="status" aria-live="polite">
+                <div class="banner-info">
+                    <span class="banner-pulse" aria-hidden="true"></span>
+                    <span id="active-banner-text">Focus running · 25:00</span>
+                </div>
+                <div class="banner-actions">
+                    <button id="return-active-btn" class="btn-chip" type="button">Return</button>
+                    <button id="banner-pause-btn" class="btn-chip subtle" type="button">Pause</button>
+                </div>
+            </div>
+
+            <!-- Secondary Tier: Category-Specific Mode Switcher & Presets -->
             <div class="submode-container">
                 <!-- Focus Submodes -->
                 <div class="mode-switcher" data-category="focus">
-                    <button class="mode-btn active" data-mode="focus">Pomodoro</button>
-                    <button class="mode-btn" data-mode="flowtime">Flowtime</button>
-                    <button class="mode-btn" data-mode="short">Short Break</button>
-                    <button class="mode-btn" data-mode="long">Long Break</button>
+                    <button class="mode-btn active" data-mode="focus" type="button">Pomodoro</button>
+                    <button class="mode-btn" data-mode="flowtime" type="button">Flowtime</button>
+                    <button class="mode-btn" data-mode="short" type="button">Short Break</button>
+                    <button class="mode-btn" data-mode="long" type="button">Long Break</button>
                 </div>
 
                 <!-- Health Submodes -->
                 <div class="mode-switcher hidden" data-category="health">
-                    <button class="mode-btn" data-mode="breath">Breathing</button>
-                    <button class="mode-btn" data-mode="grounding">Grounding</button>
-                    <button class="mode-btn" data-mode="microbreak">Micro-Break</button>
+                    <button class="mode-btn" data-mode="breath" type="button">Breathing</button>
+                    <button class="mode-btn" data-mode="grounding" type="button">Grounding</button>
+                    <button class="mode-btn" data-mode="microbreak" type="button">Micro-Break</button>
                 </div>
 
                 <!-- Sport Submodes -->
                 <div class="mode-switcher hidden" data-category="sport">
-                    <button class="mode-btn" data-mode="interval">Interval</button>
-                    <button class="mode-btn" data-mode="stopwatch">Stopwatch</button>
+                    <button class="mode-btn" data-mode="interval" type="button">Interval</button>
+                    <button class="mode-btn" data-mode="stopwatch" type="button">Stopwatch</button>
                 </div>
 
+                <!-- Kitchen Submodes -->
+                <div class="mode-switcher hidden" data-category="kitchen">
+                    <button class="mode-btn active" data-mode="multi" type="button">Dashboard</button>
+                    <button class="mode-btn" data-mode="grill" type="button">Grill Master</button>
+                </div>
+
+                <!-- Utility Submodes -->
+                <div class="mode-switcher hidden" data-category="utility">
+                    <button class="mode-btn" data-mode="countdown" type="button">Countdown</button>
+                    <button class="mode-btn" data-mode="deadline" type="button">Deadline</button>
+                </div>
+
+                <!-- Family Submodes -->
+                <div class="mode-switcher hidden" data-category="family">
+                    <button class="mode-btn" data-mode="turns" type="button">Turns</button>
+                </div>
+
+                <!-- Breathing Presets (Secondary) -->
+                <div id="breath-options" class="breath-options hidden">
+                    <button class="breath-session-btn breath-session-item active" data-session="micro" type="button">
+                        <span>Micro-Reset</span>
+                        <span class="duration-clue">2-1-4</span>
+                    </button>
+                    <button class="breath-session-btn breath-session-item" data-session="standard" type="button">
+                        <span>Standard Prep</span>
+                        <span class="duration-clue">5-5</span>
+                    </button>
+                    <button class="breath-session-btn breath-session-item" data-session="deep" type="button">
+                        <span>Deep Transition</span>
+                        <span class="duration-clue">6-4-6</span>
+                    </button>
+                    <button class="breath-session-btn breath-session-item" data-session="box" type="button">
+                        <span>Box</span>
+                        <span class="duration-clue">4-4-4-4</span>
+                    </button>
+                    <button class="breath-session-btn breath-session-item" data-session="relax" type="button">
+                        <span>Relax</span>
+                        <span class="duration-clue">4-7-8</span>
+                    </button>
+                    <button class="breath-session-btn breath-session-item" data-session="custom" type="button">
+                        <span>Custom</span>
+                        <span class="duration-clue">Edit</span>
+                    </button>
+                </div>
+
+                <!-- Countdown Presets (Secondary, Utility) -->
+                <div id="countdown-presets" class="countdown-presets hidden">
+                    <span class="presets-label">Presets</span>
+                    <button class="preset-chip" data-countdown-mins="1" type="button">1m</button>
+                    <button class="preset-chip" data-countdown-mins="5" type="button">5m</button>
+                    <button class="preset-chip active" data-countdown-mins="10" type="button">10m</button>
+                    <button class="preset-chip" data-countdown-mins="15" type="button">15m</button>
+                    <button class="preset-chip" data-countdown-mins="30" type="button">30m</button>
+                </div>
+            </div>
+
+            <!-- Primary Tier: Hero Timer & Controls -->
+            <section class="timer-stage" aria-label="Timer">
+                <div class="timer-container">
+                    <svg class="progress-ring" width="280" height="280" viewBox="0 0 300 300">
+                        <circle class="progress-ring__circle-bg" stroke="rgba(255,255,255,0.12)" stroke-width="8"
+                            fill="transparent" r="140" cx="150" cy="150" />
+                        <circle class="progress-ring__circle" stroke="currentColor" stroke-width="8" fill="transparent" r="140"
+                            cx="150" cy="150" />
+                        <!-- Phase Ring (Inner) -->
+                        <circle class="phase-ring__circle" stroke="var(--accent)" stroke-width="6" fill="transparent"
+                            r="110" cx="150" cy="150" stroke-dasharray="691" stroke-dashoffset="691" />
+                    </svg>
+                    <!-- Linear Progress for Turns Mode -->
+                    <div id="turns-progress-container" class="turns-progress-container hidden">
+                        <div id="turns-progress-bar" class="turns-progress-bar"></div>
+                    </div>
+                    <div id="session-counter" class="session-counter hidden">#1</div>
+                    <div id="breath-instruction" class="breath-instruction hidden">Ready?</div>
+                    <div id="grounding-instruction" class="grounding-instruction hidden">Focus on your surroundings</div>
+                    <div id="active-child-display" class="active-child-display hidden">
+                        <span class="next-label">Current Turn</span>
+                        <span id="active-child-name" class="child-name-text">Child Name</span>
+                    </div>
+                    <div id="phase-countdown" class="phase-countdown"></div>
+                    <div class="timer-display" id="time-display" title="Click to set custom time">25:00</div>
+                </div>
+
+                <div class="controls">
+                    <button id="start-btn" class="btn primary" type="button">Start</button>
+                    <button id="next-turn-btn" class="btn primary hidden" type="button">Next</button>
+                    <button id="reset-btn" class="btn secondary" type="button">Reset</button>
+                </div>
+
+                <!-- Turns Mode Extension Controls -->
+                <div id="turn-extension-controls" class="extension-controls hidden">
+                    <div class="extension-group">
+                        <button class="btn secondary extend-btn neg" data-extend="-1" type="button">-1m</button>
+                        <button class="btn secondary extend-btn neg" data-extend="-2" type="button">-2m</button>
+                        <button class="btn secondary extend-btn neg" data-extend="-5" type="button">-5m</button>
+                    </div>
+                    <div class="extension-group">
+                        <button class="btn secondary extend-btn pos" data-extend="1" type="button">+1m</button>
+                        <button class="btn secondary extend-btn pos" data-extend="2" type="button">+2m</button>
+                        <button class="btn secondary extend-btn pos" data-extend="5" type="button">+5m</button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Kitchen Dashboards (Primary Stage for Kitchen Category) -->
+            <div id="multi-timer-dashboard" class="multi-timer-dashboard hidden">
+                <div class="dashboard-toolbar">
+                    <button id="add-timer-btn" class="btn primary small-btn" type="button">+ Add Timer</button>
+                    <div class="quick-presets">
+                        <span class="presets-label">Quick Add</span>
+                        <button class="preset-time-btn" data-time="60" type="button">1m</button>
+                        <button class="preset-time-btn" data-time="180" type="button">3m</button>
+                        <button class="preset-time-btn" data-time="300" type="button">5m</button>
+                        <button class="preset-time-btn" data-time="600" type="button">10m</button>
+                    </div>
+                </div>
+                <div id="timer-grid" class="timer-grid">
+                    <!-- Timer cards injected here -->
+                </div>
+            </div>
+
+            <div id="grill-dashboard" class="multi-timer-dashboard hidden">
+                <div class="dashboard-toolbar">
+                    <span class="presets-label">Quick Grill Presets</span>
+                    <button id="add-grill-timer-btn" class="btn primary small-btn" type="button">+ Custom Timer</button>
+                </div>
+                <div class="quick-presets grill-presets-container">
+                    <button class="emoji-preset-btn" data-time="300" data-name="Shrimp" data-icon="🍤" type="button">
+                        <span class="emoji">🍤</span>
+                        <span class="label">Shrimp</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="300" data-name="Asparagus" data-icon="🥬" type="button">
+                        <span class="emoji">🥬</span>
+                        <span class="label">Veggie</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="360" data-name="Steak Medium" data-icon="🥩" type="button">
+                        <span class="emoji">🥩</span>
+                        <span class="label">Steak</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="480" data-name="Burger" data-icon="🍔" type="button">
+                        <span class="emoji">🍔</span>
+                        <span class="label">Burger</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="480" data-name="Pizza" data-icon="🍕" type="button">
+                        <span class="emoji">🍕</span>
+                        <span class="label">Pizza</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="600" data-name="Sausage" data-icon="🌭" type="button">
+                        <span class="emoji">🌭</span>
+                        <span class="label">Sausage</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="600" data-name="Fish" data-icon="🐟" type="button">
+                        <span class="emoji">🐟</span>
+                        <span class="label">Fish</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="600" data-name="Kebabs" data-icon="🍢" type="button">
+                        <span class="emoji">🍢</span>
+                        <span class="label">Kebabs</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="720" data-name="Pork Chop" data-icon="🍖" type="button">
+                        <span class="emoji">🍖</span>
+                        <span class="label">Chops</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="900" data-name="Chicken" data-icon="🍗" type="button">
+                        <span class="emoji">🍗</span>
+                        <span class="label">Chicken</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="900" data-name="Corn" data-icon="🌽" type="button">
+                        <span class="emoji">🌽</span>
+                        <span class="label">Corn</span>
+                    </button>
+                    <button class="emoji-preset-btn" data-time="1800" data-name="Potato" data-icon="🥔" type="button">
+                        <span class="emoji">🥔</span>
+                        <span class="label">Potato</span>
+                    </button>
+                </div>
+                <div id="grill-timer-grid" class="timer-grid">
+                    <!-- Grill Timer cards injected here -->
+                </div>
+            </div>
+
+            <!-- Tertiary Tier: Contextual Configuration & Task Queue -->
+            <div class="tertiary-area">
+                <!-- Custom Breathing Config (Health -> Breathing -> Custom) -->
+                <div id="custom-breath-config" class="sub-options hidden">
+                    <div class="option-group">
+                        <label>Pattern (Seconds)</label>
+                        <div class="breath-pattern-grid">
+                            <div>
+                                <label class="micro-label" for="custom-inhale">Inhale</label>
+                                <input type="number" id="custom-inhale" value="4" min="1" class="select-input">
+                            </div>
+                            <div>
+                                <label class="micro-label" for="custom-hold">Hold</label>
+                                <input type="number" id="custom-hold" value="4" min="0" class="select-input">
+                            </div>
+                            <div>
+                                <label class="micro-label" for="custom-exhale">Exhale</label>
+                                <input type="number" id="custom-exhale" value="4" min="1" class="select-input">
+                            </div>
+                            <div>
+                                <label class="micro-label" for="custom-hold-empty">Hold (E)</label>
+                                <input type="number" id="custom-hold-empty" value="0" min="0" class="select-input">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="option-group">
+                        <label for="custom-duration">Total Duration (Min)</label>
+                        <input type="number" id="custom-duration" value="5" min="1" max="60" class="select-input">
+                    </div>
+                </div>
+
+                <!-- Interval Config (Sport -> Interval) -->
                 <div id="interval-options" class="sub-options hidden">
-                    <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.5rem;">
+                    <div class="interval-grid">
                         <div class="option-group">
-                            <label>Work (s)</label>
+                            <label for="interval-work">Work (s)</label>
                             <input type="number" id="interval-work" value="40" min="5" step="5" class="select-input">
                         </div>
                         <div class="option-group">
-                            <label>Rest (s)</label>
+                            <label for="interval-rest">Rest (s)</label>
                             <input type="number" id="interval-rest" value="20" min="5" step="5" class="select-input">
                         </div>
                         <div class="option-group">
-                            <label>Cycles</label>
+                            <label for="interval-cycles">Cycles</label>
                             <input type="number" id="interval-cycles" value="8" min="1" class="select-input">
                         </div>
                     </div>
                 </div>
 
-                <!-- Kitchen Submodes -->
-                <div class="mode-switcher hidden" data-category="kitchen">
-                    <button class="mode-btn active" data-mode="multi">Dashboard</button>
-                    <button class="mode-btn" data-mode="grill">Grill Master</button>
-                </div>
-
-                <div id="multi-timer-dashboard" class="multi-timer-dashboard hidden">
-                    <div class="dashboard-controls">
-                        <button id="add-timer-btn" class="btn primary small-btn">+ Add Timer</button>
-                    </div>
-                    <div class="quick-presets">
-                        <span style="font-size: 0.8rem; opacity: 0.7; margin-right: 0.5rem;">Quick Add:</span>
-                        <button class="preset-time-btn" data-time="60">1m</button>
-                        <button class="preset-time-btn" data-time="180">3m</button>
-                        <button class="preset-time-btn" data-time="300">5m</button>
-                        <button class="preset-time-btn" data-time="600">10m</button>
-                    </div>
-                    <div id="timer-grid" class="timer-grid">
-                        <!-- Timer cards injected here -->
-                    </div>
-                </div>
-
-                <div id="grill-dashboard" class="multi-timer-dashboard hidden">
-                    <div class="dashboard-controls">
-                        <span style="font-size: 0.9rem; font-weight: 600; opacity: 0.8; margin-right: 0.5rem;">Quick
-                            Grill:</span>
-                    </div>
-                    <div class="quick-presets grill-presets-container">
-                        <button class="emoji-preset-btn" data-time="300" data-name="Shrimp" data-icon="🍤">
-                            <span class="emoji">🍤</span>
-                            <span class="label">Shrimp</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="300" data-name="Asparagus" data-icon="🥬">
-                            <span class="emoji">🥬</span>
-                            <span class="label">Veggie</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="360" data-name="Steak Medium" data-icon="🥩">
-                            <span class="emoji">🥩</span>
-                            <span class="label">Steak</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="480" data-name="Burger" data-icon="🍔">
-                            <span class="emoji">🍔</span>
-                            <span class="label">Burger</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="480" data-name="Pizza" data-icon="🍕">
-                            <span class="emoji">🍕</span>
-                            <span class="label">Pizza</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="600" data-name="Sausage" data-icon="🌭">
-                            <span class="emoji">🌭</span>
-                            <span class="label">Sausage</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="600" data-name="Fish" data-icon="🐟">
-                            <span class="emoji">🐟</span>
-                            <span class="label">Fish</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="600" data-name="Kebabs" data-icon="🍢">
-                            <span class="emoji">🍢</span>
-                            <span class="label">Kebabs</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="720" data-name="Pork Chop" data-icon="🍖">
-                            <span class="emoji">🍖</span>
-                            <span class="label">Chops</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="900" data-name="Chicken" data-icon="🍗">
-                            <span class="emoji">🍗</span>
-                            <span class="label">Chicken</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="900" data-name="Corn" data-icon="🌽">
-                            <span class="emoji">🌽</span>
-                            <span class="label">Corn</span>
-                        </button>
-                        <button class="emoji-preset-btn" data-time="1800" data-name="Potato" data-icon="🥔">
-                            <span class="emoji">🥔</span>
-                            <span class="label">Potato</span>
-                        </button>
-                    </div>
-                    <div class="dashboard-controls" style="margin-top: 1rem;">
-                        <button id="add-grill-timer-btn" class="btn primary small-btn">+ Custom Timer</button>
-                    </div>
-                    <div id="grill-timer-grid" class="timer-grid">
-                        <!-- Grill Timer cards injected here -->
-                    </div>
-                </div>
-
-                <!-- Utility Submodes -->
-                <div class="mode-switcher hidden" data-category="utility">
-                    <button class="mode-btn" data-mode="countdown">Countdown</button>
-                    <button class="mode-btn" data-mode="deadline">Deadline</button>
-                </div>
-
+                <!-- Deadline Config (Utility -> Deadline) -->
                 <div id="deadline-options" class="sub-options hidden">
                     <div class="option-group" style="width: 100%;">
-                        <label>Target Date & Time</label>
+                        <label for="deadline-input">Target Date &amp; Time</label>
                         <input type="datetime-local" id="deadline-input" class="select-input" style="width: 100%;">
                     </div>
                 </div>
 
-                <!-- Family Submodes -->
-                <div class="mode-switcher hidden" data-category="family">
-                    <button class="mode-btn" data-mode="turns">Turns</button>
-                </div>
-
+                <!-- Turns Config (Family -> Turns) -->
                 <div id="turns-options" class="sub-options hidden">
                     <div class="option-group">
-                        <label>Children Names</label>
+                        <label for="child-name-input">Participants</label>
                         <div class="input-group">
                             <input type="text" id="child-name-input" placeholder="Add name..." class="select-input"
                                 style="flex: 1;">
-                            <button id="add-child-btn" class="btn primary small-btn" style="width: auto;">Add</button>
+                            <button id="add-child-btn" class="btn primary small-btn" style="width: auto;" type="button">Add</button>
                         </div>
                         <ul id="children-list" class="children-list">
                             <!-- Names will be injected here -->
@@ -194,7 +423,7 @@
                     </div>
                     <div class="turns-settings-grid">
                         <div class="option-group">
-                            <label>Turn (min)</label>
+                            <label for="turn-duration-input">Turn (min)</label>
                             <input type="number" id="turn-duration-input" value="10" min="1" class="select-input">
                         </div>
                         <div class="option-group toggle-group compact-toggle">
@@ -213,159 +442,49 @@
                         </div>
                     </div>
                 </div>
-            </div>
 
-            <div id="breath-options" class="breath-options hidden">
-                <button class="breath-session-btn breath-session-item active" data-session="micro">
-                    <span>Micro-Reset</span>
-                    <span class="duration-clue">2-1-4</span>
-                </button>
-                <button class="breath-session-btn breath-session-item" data-session="standard">
-                    <span>Standard Prep</span>
-                    <span class="duration-clue">5-5</span>
-                </button>
-                <button class="breath-session-btn breath-session-item" data-session="deep">
-                    <span>Deep Transition</span>
-                    <span class="duration-clue">6-4-6</span>
-                </button>
-                <button class="breath-session-btn breath-session-item" data-session="box">
-                    <span>Box</span>
-                    <span class="duration-clue">4-4-4-4</span>
-                </button>
-                <button class="breath-session-btn breath-session-item" data-session="relax">
-                    <span>Relax</span>
-                    <span class="duration-clue">4-7-8</span>
-                </button>
-                <button class="breath-session-btn breath-session-item" data-session="custom">
-                    <span>Custom</span>
-                    <span class="duration-clue">Edit</span>
-                </button>
-            </div>
+                <!-- Task Queue (Focus Category) -->
+                <div class="task-section" id="task-list">
+                    <!-- Active Task -->
+                    <div id="active-task-display" class="active-task-card hidden">
+                        <div class="active-task-header">
+                            <span class="active-task-label">Current Task</span>
+                            <div class="active-task-actions">
+                                <button id="complete-task-btn" class="btn primary small-btn" type="button">Complete</button>
+                                <button id="clear-task-btn" class="btn secondary small-btn delete-task-btn" type="button">Cancel</button>
+                            </div>
+                        </div>
+                        <h3 id="current-task-text" class="task-item-text" contenteditable="true" title="Click to edit task"></h3>
+                    </div>
 
-            <div id="custom-breath-config" class="sub-options hidden">
-                <div class="option-group">
-                    <label>Pattern (Seconds)</label>
-                    <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem;">
-                        <div>
-                            <label style="font-size: 0.6rem;">Inhale</label>
-                            <input type="number" id="custom-inhale" value="4" min="1" class="select-input"
-                                style="padding: 0.4rem;">
-                        </div>
-                        <div>
-                            <label style="font-size: 0.6rem;">Hold</label>
-                            <input type="number" id="custom-hold" value="4" min="0" class="select-input"
-                                style="padding: 0.4rem;">
-                        </div>
-                        <div>
-                            <label style="font-size: 0.6rem;">Exhale</label>
-                            <input type="number" id="custom-exhale" value="4" min="1" class="select-input"
-                                style="padding: 0.4rem;">
-                        </div>
-                        <div>
-                            <label style="font-size: 0.6rem;">Hold (E)</label>
-                            <input type="number" id="custom-hold-empty" value="0" min="0" class="select-input"
-                                style="padding: 0.4rem;">
-                        </div>
+                    <!-- Input -->
+                    <div class="input-group" id="task-input-group">
+                        <input type="text" id="task-input" placeholder="Add a focus task to queue..." autocomplete="off">
+                        <button id="add-task-btn" class="icon-btn" aria-label="Add Task" type="button">+</button>
+                    </div>
+
+                    <!-- Queue -->
+                    <div id="queue-container" class="queue-container hidden">
+                        <h4 class="queue-heading">Up Next</h4>
+                        <ul id="task-queue-list" class="task-queue-list">
+                            <!-- Queue items injected here -->
+                        </ul>
                     </div>
                 </div>
-                <div class="option-group">
-                    <label>Total Duration (Min)</label>
-                    <input type="number" id="custom-duration" value="5" min="1" max="60" class="select-input">
-                </div>
             </div>
-
-            <div class="timer-container">
-                <svg class="progress-ring" width="300" height="300">
-                    <circle class="progress-ring__circle-bg" stroke="rgba(255,255,255,0.1)" stroke-width="8"
-                        fill="transparent" r="140" cx="150" cy="150" />
-                    <circle class="progress-ring__circle" stroke="white" stroke-width="8" fill="transparent" r="140"
-                        cx="150" cy="150" />
-                    <!-- Phase Ring (Inner) -->
-                    <circle class="phase-ring__circle" stroke="var(--accent)" stroke-width="6" fill="transparent"
-                        r="110" cx="150" cy="150" stroke-dasharray="691" stroke-dashoffset="691" />
-                </svg>
-                <!-- Linear Progress for Turns Mode -->
-                <div id="turns-progress-container" class="turns-progress-container hidden">
-                    <div id="turns-progress-bar" class="turns-progress-bar"></div>
-                </div>
-                <div id="session-counter" class="session-counter hidden">#1</div>
-                <div id="breath-instruction" class="breath-instruction hidden">Ready?</div>
-                <div id="grounding-instruction" class="grounding-instruction hidden">Focus on your surroundings</div>
-                <div id="active-child-display" class="active-child-display hidden">
-                    <span class="next-label">Current:</span>
-                    <span id="active-child-name" class="child-name-text">Child Name</span>
-                </div>
-                <div id="phase-countdown" class="phase-countdown"></div>
-                <div class="timer-display" id="time-display">25:00</div>
-            </div>
-
-            <div class="controls">
-                <button id="start-btn" class="btn primary">Start</button>
-                <button id="next-turn-btn" class="btn primary hidden">Next</button>
-                <button id="reset-btn" class="btn secondary">Reset</button>
-                </button>
-            </div>
-
-            <!-- Turns Mode Extension Controls -->
-            <div id="turn-extension-controls" class="extension-controls hidden">
-                <div class="extension-group">
-                    <button class="btn secondary extend-btn neg" data-extend="-1">-1m</button>
-                    <button class="btn secondary extend-btn neg" data-extend="-2">-2m</button>
-                    <button class="btn secondary extend-btn neg" data-extend="-5">-5m</button>
-                </div>
-                <div class="extension-group">
-                    <button class="btn secondary extend-btn pos" data-extend="1">+1m</button>
-                    <button class="btn secondary extend-btn pos" data-extend="2">+2m</button>
-                    <button class="btn secondary extend-btn pos" data-extend="5">+5m</button>
-                </div>
-            </div>
-
-            <div class="task-section" id="task-list">
-                <!-- Active Task -->
-                <div id="active-task-display" class="glass-card hidden">
-                    <div
-                        style="font-size: 0.8rem; opacity: 0.7; text-transform: uppercase; margin-bottom: 0.5rem; letter-spacing: 0.05em;">
-                        Current Task</div>
-                    <h3 id="current-task-text" class="task-item-text" contenteditable="true" title="Click to edit task"
-                        style="font-size: 1.4rem; margin-bottom: 0.8rem; overflow-wrap: break-word; outline: none; padding: 4px; border-radius: 8px;">
-                    </h3>
-                    <button id="complete-task-btn" class="btn primary small-btn"
-                        style="width: 100%; margin-bottom: 0.5rem; justify-content: center;">Complete Task</button>
-                    <button id="clear-task-btn" class="btn secondary small-btn delete-task-btn"
-                        style="width: 100%; justify-content: center;">Cancel</button>
-                </div>
-
-                <!-- Input -->
-                <div class="input-group" id="task-input-group">
-                    <input type="text" id="task-input" placeholder="Add a task to queue..." autocomplete="off">
-                    <button id="add-task-btn" class="icon-btn" aria-label="Add Task">+</button>
-                </div>
-
-                <!-- Queue -->
-                <div id="queue-container" class="queue-container hidden">
-                    <h4
-                        style="font-size: 0.8rem; opacity: 0.6; margin: 1.5rem 0 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.3rem;">
-                        Up Next</h4>
-                    <ul id="task-queue-list" class="task-queue-list">
-                        <!-- Queue items injected here -->
-                    </ul>
-                </div>
-            </div>
-
-            <button id="history-btn" class="btn-text">View History</button>
-        </div>
+        </main>
     </div>
 
     <!-- Settings Modal -->
-    <div id="settings-modal" class="modal">
+    <div id="settings-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
         <div class="modal-content glass-card">
             <div class="modal-header">
-                <h2>Settings</h2>
+                <h2 id="settings-modal-title">Settings</h2>
             </div>
             <div class="modal-body">
                 <div class="section-title">Timer Durations</div>
                 <div class="setting-group">
-                    <label>Session Preset</label>
+                    <label for="preset-select">Session Preset</label>
                     <select id="preset-select" class="select-input">
                         <option value="custom">Custom</option>
                         <option value="pomodoro">Classic Pomodoro (25/5/15)</option>
@@ -375,31 +494,31 @@
                 </div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1rem;">
                     <div class="setting-group">
-                        <label>Focus</label>
+                        <label for="focus-time-input">Focus</label>
                         <input type="number" id="focus-time-input" value="25" min="1" max="60">
                     </div>
                     <div class="setting-group">
-                        <label>Short</label>
+                        <label for="short-time-input">Short</label>
                         <input type="number" id="short-time-input" value="5" min="1" max="30">
                     </div>
                     <div class="setting-group">
-                        <label>Long</label>
+                        <label for="long-time-input">Long</label>
                         <input type="number" id="long-time-input" value="15" min="1" max="60">
                     </div>
                 </div>
 
-                <div class="section-title">Behavior & Flow</div>
+                <div class="section-title">Behavior &amp; Flow</div>
                 <div class="setting-group">
-                    <label>Long Break Interval</label>
+                    <label for="long-break-interval-input">Long Break Interval</label>
                     <input type="number" id="long-break-interval-input" value="4" min="1" max="10">
                 </div>
                 <div class="setting-group">
-                    <label>Flowtime Break Ratio</label>
+                    <label for="flowtime-ratio-input">Flowtime Break Ratio</label>
                     <div style="display: flex; align-items: center; gap: 0.5rem;">
                         <span>1 /</span>
                         <input type="number" id="flowtime-ratio-input" value="5" min="2" max="10" style="flex: 1;">
                     </div>
-                    <small style="opacity: 0.5; font-size: 0.7rem; margin-top: 0.2rem; display: block;">e.g., 5 means 1
+                    <small style="opacity: 0.6; font-size: 0.7rem; margin-top: 0.2rem; display: block;">e.g., 5 means 1
                         min break for every 5 mins work</small>
                 </div>
 
@@ -421,18 +540,18 @@
                 <div class="section-title">Goals</div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
                     <div class="setting-group">
-                        <label>Daily Goal (h)</label>
+                        <label for="daily-goal-input">Daily Goal (h)</label>
                         <input type="number" id="daily-goal-input" value="4" min="1" max="24">
                     </div>
                     <div class="setting-group">
-                        <label>Weekly Goal (h)</label>
+                        <label for="weekly-goal-input">Weekly Goal (h)</label>
                         <input type="number" id="weekly-goal-input" value="20" min="1" max="168">
                     </div>
                 </div>
 
                 <div class="section-title">Appearance</div>
                 <div class="setting-group">
-                    <label>Theme</label>
+                    <label for="theme-select">Theme</label>
                     <select id="theme-select" class="select-input">
                         <option value="system">System (Follow OS)</option>
                         <option value="light">Light</option>
@@ -451,18 +570,18 @@
                 </div>
             </div>
             <div class="modal-footer" style="flex-direction: column; align-items: center; gap: 0.5rem;">
-                <div id="app-version" style="opacity: 0.5; font-size: 0.7rem;"></div>
-                <button id="close-modal-btn" class="btn primary" style="width: 100%;">Save & Close</button>
+                <div id="app-version" style="opacity: 0.6; font-size: 0.7rem;"></div>
+                <button id="close-modal-btn" class="btn primary" style="width: 100%;" type="button">Save &amp; Close</button>
             </div>
         </div>
     </div>
 
     <!-- History Modal -->
-    <div id="history-modal" class="modal">
+    <div id="history-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">
         <div class="modal-content glass-card history-content">
             <div class="modal-header">
-                <h2>History</h2>
-                <button id="close-history-btn" class="icon-btn-small">✕</button>
+                <h2 id="history-modal-title">History</h2>
+                <button id="close-history-btn" class="icon-btn-small" type="button" aria-label="Close History">✕</button>
             </div>
 
             <div id="history-summary" class="history-summary">
@@ -495,7 +614,7 @@
             <ul id="history-list" class="history-list">
                 <!-- Items will be injected here -->
             </ul>
-            <button id="clear-history-btn" class="btn secondary small">Clear History</button>
+            <button id="clear-history-btn" class="btn secondary small" type="button">Clear History</button>
         </div>
     </div>
 

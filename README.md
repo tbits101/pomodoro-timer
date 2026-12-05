@@ -34,7 +34,7 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Fix (v1.15.4)**: Resolved an issue where the dashboard was hidden by the main timer.
 
 ### ⏱️ Utility Timers
-- **Countdown Timer**: General-purpose countdown for any duration.
+- **Countdown Timer**: General-purpose countdown with reusable presets (`1m`, `5m`, `10m`, `15m`, `30m`) and click-to-edit custom durations.
 - **Deadline Timer**: Track time remaining until a specific date and time.
 - **Sharing Turns (Family Timer)**: Manage turn-based sharing with comprehensive controls (v1.16+, enhanced v1.19+):
   - **Visual Improvements**: Replaced bulky circular progress with sleek linear progress bar
@@ -64,11 +64,13 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Daily & Weekly Summaries**: Ultra-robust date tracking with Monday-start weeks.
 
 ### 🎨 Design & UX
-- **Glassmorphism Design**: Modern UI with animated gradient backgrounds.
-- **Category-Based Theming**: Color schemes change based on active category (Focus, Health, Sport, Kitchen, Utility).
-- **Immediate Theme Switching**: Light/Dark/System themes with instant feedback (v1.10+).
-- **Responsive**: Optimized for desktop and mobile with fluid wrapping (v1.10+).
-- **Direct Timer Edit**: Click the timer text to type a custom time.
+- **Contextual Activity Layout (v1.19.3+)**: Dedicated activity navigation (desktop sidebar & compact mobile/tablet top bar) that adapts the workspace per category (Focus, Health, Sport, Kitchen, Utility, Family) while moving History and Settings to secondary navigation.
+- **Non-Destructive Category Switching (v1.19.3+)**: Running timers keep ticking in the background when browsing other categories, surfaced via a live status banner with one-click Return/Pause, plus full state & category persistence across refreshes.
+- **Glassmorphism Design**: Modern UI with calm gradient backgrounds and accessible theme contrast.
+- **Category-Based Theming**: Color schemes adapt smoothly to the active category.
+- **Immediate Theme Switching**: Light/Dark/System/Vibrant themes with instant feedback (v1.10+).
+- **Responsive**: Optimized for desktop, tablet, and mobile viewports with zero horizontal overflow.
+- **Direct Timer Edit**: Click the timer text in countdown modes to type a custom time.
 
 ### 🔧 Task Management
 - **Task Queue**: Add multiple tasks to an "Up Next" list with drag & drop reordering.
@@ -120,7 +122,7 @@ Check out our **[Deployment Guide](DEPLOYMENT.md)** for easy instructions on how
 I've added a version log to the console. 
 1. Open Developer Tools (F12 or Right Click -> Inspect).
 2. Go to the "Console" tab.
-3. Look for the message: `Pomodoro Timer v1.19.2 (Build ...) - Loaded`.
+3. Look for the message: `Pomodoro Timer v1.19.3 (Build ...) - Loaded`.
 
 **How do I clear the cache for localhost?**
 Browsers sometimes hold onto old files. To force a refresh:
@@ -251,7 +253,7 @@ This repository uses `just` to enforce standards.
 - **AI-Agent Ready**: Follows rules defined in the `.agent/rules` directory.
 
 ### 🧪 Automated Testing (v1.18+)
-- **Comprehensive Test Suite**: 25 Playwright tests covering all core and specialty modes (Focus, Health, Sport, Kitchen, Utility, Family).
+- **Comprehensive Test Suite**: 31 Playwright tests covering all core and specialty modes, contextual navigation, background timer preservation, and desktop/tablet/mobile responsiveness.
 - **Environment Stability**: Optimized for execution in high-resource environments (e.g., WSL2) with specialized stability handling for CSS transitions.
 - **Regression Prevention**: Automated verification of:
     - High-precision timestamp-based timers.
