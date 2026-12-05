@@ -47,10 +47,12 @@ test.describe('Utility Mode Tests', () => {
         const deadlineInput = page.locator('#deadline-input');
         await expect(deadlineInput).toBeVisible();
 
-        // Set a future date
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        const dateStr = tomorrow.toISOString().slice(0, 16);
+        // Set a future date (two days ahead, built from local parts to avoid
+        // timezone drift from toISOString() making the diff under 24 hours)
+        const future = new Date();
+        future.setDate(future.getDate() + 2);
+        const pad = (n) => String(n).padStart(2, '0');
+        const dateStr = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}T${pad(future.getHours())}:${pad(future.getMinutes())}`;
         await deadlineInput.fill(dateStr);
 
         await page.click('#start-btn', { force: true });
