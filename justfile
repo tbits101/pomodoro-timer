@@ -109,7 +109,7 @@ release msg: bump check-docs
 # Initialize the 'www' folder with current assets
 android-prep:
     @mkdir -p www
-    cp index.html style.css script.js sw.js manifest.json version.js favicon.png icon-192.png icon-512.png www/
+    cp index.html style.css script.js timer-engine.js timer-presentations.js sw.js manifest.json version.js favicon.png icon-192.png icon-512.png www/
 
 # Sync web assets to the Android project
 android-sync: android-prep

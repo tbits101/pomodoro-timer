@@ -1,9 +1,11 @@
-const CACHE_NAME = 'pomodoro-v1.19.3';
+const CACHE_NAME = 'pomodoro-v1.19.4';
 const ASSETS = [
     './',
     './index.html',
     './style.css',
     './script.js',
+    './timer-engine.js',
+    './timer-presentations.js',
     './version.js',
     './manifest.json',
     './icon-192.png',
