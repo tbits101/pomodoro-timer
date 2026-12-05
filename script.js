@@ -18,7 +18,7 @@ const MODE_TO_CATEGORY = {
     focus: 'focus', flowtime: 'focus', short: 'focus', long: 'focus',
     breath: 'health', grounding: 'health', microbreak: 'health',
     interval: 'sport', stopwatch: 'sport',
-    multi: 'kitchen', grill: 'kitchen',
+    multi: 'kitchen', grill: 'kitchen', cooking: 'kitchen',
     countdown: 'utility', deadline: 'utility',
     turns: 'family'
 };
@@ -35,12 +35,13 @@ const MODE_NAME_MAP = {
     stopwatch: 'Stopwatch',
     multi: 'Kitchen',
     grill: 'Grill Master',
+    cooking: 'Cook Timer',
     countdown: 'Timer',
     deadline: 'Deadline',
     turns: 'Sharing Turns'
 };
 
-const EDITABLE_TIME_MODES = new Set(['focus', 'short', 'long', 'countdown', 'microbreak', 'turns']);
+const EDITABLE_TIME_MODES = new Set(['focus', 'short', 'long', 'countdown', 'cooking', 'microbreak', 'turns']);
 
 let modes = { ...DEFAULT_MODES };
 let history = []; // [{ id, task, date, duration }]
@@ -53,6 +54,38 @@ let isRunning = false;
 let currentSessionDuration = modes[currentMode] * 60;
 let expectedEndTime = null;
 let expectedStartTime = null;
+let sessionStartedAt = null;
+
+// Layer 2/3 preferences (visualisation is independent from timer state)
+let displayPrefs = window.TimerEngine
+    ? window.TimerEngine.cloneDisplayPrefs(readStoredJson('pomodoroTimerDisplay'))
+    : null;
+let audioPrefs = {
+    ...(window.TimerEngine ? window.TimerEngine.DEFAULT_AUDIO_PREFS : {
+        enabled: true, volume: 0.7, startSound: false, pauseSound: false, completionSound: true
+    }),
+    ...readStoredJson('pomodoroAudioPreferences')
+};
+let completionState = null;
+let isFullscreenFocus = false;
+let audioContext = null;
+
+function readStoredJson(key) {
+    try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+    } catch (error) {
+        return null;
+    }
+}
+
+function writeStoredJson(key, value) {
+    try {
+        localStorage.setItem(key, JSON.stringify(value));
+    } catch (error) {
+        console.log('Storage save error', error);
+    }
+}
 
 // Single active background/foreground main timer state
 // { category, mode, expectedEndTime, expectedStartTime, breathPhaseStartTime }
@@ -60,12 +93,12 @@ let activeRun = null;
 
 // Per-category state snapshots so switching categories preserves timer progress
 const categoryStates = {
-    focus: { lastMode: 'focus', timeLeft: 25 * 60, currentSessionDuration: 25 * 60, elapsedFlowtime: 0, sessionInterruptions: 0, sessionPausedTime: 0, pauseStartTime: null },
-    health: { lastMode: 'breath', timeLeft: 60, currentSessionDuration: 60, breathSession: 'micro', breathPhaseIndex: 0, breathTimeInPhase: 0, groundingStepIndex: -1 },
-    sport: { lastMode: 'interval', timeLeft: 40, currentSessionDuration: 40, currentCycle: 1, isIntervalRest: false },
-    kitchen: { lastMode: 'multi', timeLeft: 0, currentSessionDuration: 0 },
-    utility: { lastMode: 'countdown', timeLeft: 10 * 60, currentSessionDuration: 10 * 60, countdownPresetMins: 10 },
-    family: { lastMode: 'turns', timeLeft: 10 * 60, currentSessionDuration: 10 * 60, isOvertime: false }
+    focus: { lastMode: 'focus', timeLeft: 25 * 60, currentSessionDuration: 25 * 60, elapsedFlowtime: 0, sessionInterruptions: 0, sessionPausedTime: 0, pauseStartTime: null, sessionStartedAt: null },
+    health: { lastMode: 'breath', timeLeft: 60, currentSessionDuration: 60, breathSession: 'micro', breathPhaseIndex: 0, breathTimeInPhase: 0, groundingStepIndex: -1, sessionStartedAt: null },
+    sport: { lastMode: 'interval', timeLeft: 40, currentSessionDuration: 40, currentCycle: 1, isIntervalRest: false, sessionStartedAt: null },
+    kitchen: { lastMode: 'multi', timeLeft: 0, currentSessionDuration: 0, sessionStartedAt: null },
+    utility: { lastMode: 'countdown', timeLeft: 10 * 60, currentSessionDuration: 10 * 60, countdownPresetMins: 10, sessionStartedAt: null },
+    family: { lastMode: 'turns', timeLeft: 10 * 60, currentSessionDuration: 10 * 60, isOvertime: false, sessionStartedAt: null }
 };
 
 const DEFAULT_GOALS = {
@@ -180,6 +213,20 @@ let isOvertime = false;
 // Utility Countdown State
 let countdownPresetMins = 10;
 
+// Kitchen Cook Timer State
+let cookingName = '';
+let cookingDurationMins = 10;
+try {
+    const savedCooking = JSON.parse(localStorage.getItem('pomodoroCookingTimer') || 'null');
+    if (savedCooking) {
+        cookingName = savedCooking.name || '';
+        cookingDurationMins = Math.max(1, parseInt(savedCooking.durationMins, 10) || 10);
+    }
+} catch (error) {
+    cookingName = '';
+    cookingDurationMins = 10;
+}
+
 // DOM Elements
 const timeDisplay = document.getElementById('time-display');
 const startBtn = document.getElementById('start-btn');
@@ -195,6 +242,54 @@ const categorySubtitle = document.getElementById('category-subtitle');
 const timerContainer = document.querySelector('.timer-container');
 const mainControls = document.querySelector('.controls');
 
+// Central Timer Visualisation & Time Information Elements
+const timerVisualShell = document.getElementById('timer-visual-shell');
+const timeInfoBar = document.getElementById('time-info-bar');
+const sessionTimelineEl = document.getElementById('session-timeline');
+const timerStatusBadge = document.getElementById('timer-status-badge');
+const stageActivityTag = document.getElementById('stage-activity-tag');
+const srTimerStatus = document.getElementById('sr-timer-status');
+const completionBanner = document.getElementById('completion-banner');
+const completionTitle = document.getElementById('completion-title');
+const completionSubtitle = document.getElementById('completion-subtitle');
+const completionActions = document.getElementById('completion-actions');
+const skipBtn = document.getElementById('skip-btn');
+const quickAdjustControls = document.getElementById('quick-adjust-controls');
+const fullscreenBtn = document.getElementById('fullscreen-btn');
+const exitFullscreenBtn = document.getElementById('exit-fullscreen-btn');
+const fullscreenTopbar = document.getElementById('fullscreen-topbar');
+const fullscreenActivityLabel = document.getElementById('fullscreen-activity-label');
+const customizeTimerBtn = document.getElementById('customize-timer-btn');
+const cookingOptions = document.getElementById('cooking-options');
+const cookingNameInput = document.getElementById('cooking-name-input');
+
+// Timer presentation refs (all fed from the same view model)
+const timerPresentationRefs = timerVisualShell && window.TimerPresentations ? {
+    shell: timerVisualShell,
+    progressRingCircle: document.querySelector('.progress-ring__circle'),
+    progressCircumference: null,
+    horizontalFill: document.getElementById('viz-horizontal-fill'),
+    horizontalStartLabel: document.getElementById('viz-horizontal-start'),
+    horizontalEndLabel: document.getElementById('viz-horizontal-end'),
+    verticalFill: document.getElementById('viz-vertical-fill'),
+    segmentsSvg: document.getElementById('viz-segments-svg'),
+    analogRefs: {
+        analogProgressArc: document.getElementById('analog-progress-arc'),
+        analogProgressHand: document.getElementById('analog-progress-hand'),
+        analogSecondHand: document.getElementById('analog-second-hand')
+    },
+    hourglassRefs: {
+        hourglassTopSand: document.getElementById('hourglass-top-sand'),
+        hourglassBottomSand: document.getElementById('hourglass-bottom-sand'),
+        hourglassStream: document.getElementById('hourglass-stream')
+    },
+    pieRefs: {
+        pieSector: document.getElementById('viz-pie-sector')
+    },
+    timeInfoBar,
+    srStatusEl: srTimerStatus
+} : null;
+
 // Background Banner Elements
 const activeTimerBanner = document.getElementById('active-timer-banner');
 const activeBannerText = document.getElementById('active-banner-text');
@@ -208,6 +303,10 @@ const radius = circle.r.baseVal.value;
 const circumference = radius * 2 * Math.PI;
 const phaseRadius = phaseCircle.r.baseVal.value;
 const phaseCircumference = phaseRadius * 2 * Math.PI;
+
+if (timerPresentationRefs) {
+    timerPresentationRefs.progressCircumference = circumference;
+}
 
 // Task Elements
 const taskInput = document.getElementById('task-input');
@@ -242,6 +341,36 @@ const inputs = {
     weeklyGoal: document.getElementById('weekly-goal-input'),
     theme: document.getElementById('theme-select')
 };
+
+// Timer Display / Time Info / Audio settings controls
+const settingsTabs = document.querySelectorAll('.settings-tab-btn');
+const settingsTabPanels = document.querySelectorAll('.settings-tab-panel');
+const vizScopeSelect = document.getElementById('viz-scope-select');
+const vizStyleGrid = document.getElementById('viz-style-grid');
+const vizPreviewBox = document.getElementById('viz-preview-box');
+const vizPreviewName = document.getElementById('viz-preview-name');
+const segmentCountGroup = document.getElementById('segment-count-group');
+const segmentCountSelect = document.getElementById('segment-count-select');
+const dynamicVizToggle = document.getElementById('dynamic-viz-toggle');
+const progressDirectionSelect = document.getElementById('progress-direction-select');
+const timerSizeSelect = document.getElementById('timer-size-select');
+const timerAnimationSelect = document.getElementById('timer-animation-select');
+const timerAppearanceSelect = document.getElementById('timer-appearance-select');
+const timeFormatSelect = document.getElementById('time-format-select');
+const closeSettingsX = document.getElementById('close-settings-x');
+const infoToggles = {
+    remaining: document.getElementById('info-remaining-toggle'),
+    elapsed: document.getElementById('info-elapsed-toggle'),
+    startTime: document.getElementById('info-start-toggle'),
+    endTime: document.getElementById('info-end-toggle'),
+    totalDuration: document.getElementById('info-total-toggle'),
+    routineFinish: document.getElementById('info-routine-toggle')
+};
+const soundVolumeInput = document.getElementById('sound-volume-input');
+const soundVolumeLabel = document.getElementById('sound-volume-label');
+const startSoundToggle = document.getElementById('start-sound-toggle');
+const pauseSoundToggle = document.getElementById('pause-sound-toggle');
+const completionSoundToggle = document.getElementById('completion-sound-toggle');
 
 // Goal Display Elements
 const goalProgressToday = document.getElementById('goal-progress-today');
@@ -317,6 +446,7 @@ function getDefaultDurationForMode(mode) {
     if (mode === 'interval') return intervalWorkTime;
     if (mode === 'stopwatch') return 0;
     if (mode === 'countdown') return countdownPresetMins * 60;
+    if (mode === 'cooking') return cookingDurationMins * 60;
     if (mode === 'turns') return turnDuration * 60;
     return 0;
 }
@@ -327,6 +457,7 @@ function snapshotCurrentCategoryState() {
     state.timeLeft = timeLeft;
     state.currentSessionDuration = currentSessionDuration;
     state.elapsedFlowtime = elapsedFlowtime;
+    state.sessionStartedAt = sessionStartedAt;
 
     if (currentCategory === 'focus') {
         state.sessionInterruptions = sessionInterruptions;
@@ -354,6 +485,7 @@ function applyCategoryState(category, mode) {
     currentSessionDuration = state.currentSessionDuration ?? getDefaultDurationForMode(mode);
     timeLeft = state.timeLeft ?? currentSessionDuration;
     elapsedFlowtime = state.elapsedFlowtime ?? 0;
+    sessionStartedAt = state.sessionStartedAt ?? null;
 
     if (category === 'focus') {
         sessionInterruptions = state.sessionInterruptions ?? 0;
@@ -408,6 +540,9 @@ function restoreTimerSessionState() {
                     activeRun = run;
                     const remaining = Math.ceil((run.expectedEndTime - now) / 1000);
                     categoryStates[run.category].timeLeft = remaining;
+                }
+                if (activeRun && run.startedAt) {
+                    categoryStates[run.category].sessionStartedAt = run.startedAt;
                 }
             }
         }
@@ -717,6 +852,12 @@ function init() {
     window.addEventListener('beforeunload', () => {
         saveTimerSessionState();
     });
+
+    // Timer display, audio, fullscreen & central controls
+    bindTimerSettingsUI();
+    bindCentralTimerControls();
+    syncDisplaySettingsUI();
+    updateDisplay();
 }
 
 function saveTurnsConfig() {
@@ -795,6 +936,740 @@ function setProgress(percent, el = circle, circ = circumference) {
     const offset = currentCirc - (clamped / 100) * currentCirc;
     el.style.strokeDashoffset = offset;
 }
+
+// --- Central Timer Experience (Layer 3: controls & contextual information) ---
+
+function formatDurationSeconds(totalSeconds) {
+    const safe = Math.max(0, Math.floor(totalSeconds || 0));
+    const hours = Math.floor(safe / 3600);
+    const mins = Math.floor((safe % 3600) / 60);
+    const secs = safe % 60;
+    if (hours > 0) {
+        return `${hours}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    }
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+}
+
+function getActiveVisualisation(modeOverride = null) {
+    const mode = modeOverride || currentMode;
+    if (!window.TimerEngine || !displayPrefs) return 'circular';
+    return window.TimerEngine.resolveVisualisation(displayPrefs, currentCategory, mode);
+}
+
+function getTimerStatus() {
+    if (isRunning && isViewingActiveRun()) return 'running';
+
+    if (
+        completionState &&
+        completionState.category === currentCategory &&
+        (Date.now() - completionState.at) < 12000
+    ) {
+        return 'completed';
+    }
+
+    if (!isRunning && currentMode === 'turns' && isOvertime) return 'paused';
+
+    const hasElapsed = currentSessionDuration > 0
+        ? timeLeft < currentSessionDuration
+        : (timeLeft > 0 || elapsedFlowtime > 0);
+
+    if (!isRunning && sessionStartedAt && hasElapsed) return 'paused';
+    if (!isRunning && currentSessionDuration > 0 && timeLeft <= 0) return 'completed';
+    return 'ready';
+}
+
+function getStartedTimestamp() {
+    if (currentMode === 'flowtime' || currentMode === 'stopwatch') {
+        if (isRunning && isViewingActiveRun() && activeRun) return activeRun.expectedStartTime;
+        return expectedStartTime || sessionStartedAt || null;
+    }
+    if (currentMode === 'turns' && isOvertime) {
+        if (isRunning && isViewingActiveRun() && activeRun) return activeRun.expectedStartTime;
+        return expectedStartTime || sessionStartedAt || null;
+    }
+    if (currentMode === 'deadline') return null;
+    return sessionStartedAt || null;
+}
+
+function getExpectedEndTimestamp() {
+    if (currentMode === 'deadline') return deadlineTarget || null;
+    if (isViewingActiveRun() && activeRun && activeRun.expectedEndTime) {
+        return activeRun.expectedEndTime;
+    }
+    if (isViewingActiveRun() && expectedEndTime) return expectedEndTime;
+    return null;
+}
+
+function buildTimerViewModelForDisplay() {
+    if (!window.TimerEngine) return null;
+
+    return window.TimerEngine.buildTimerViewModel({
+        category: currentCategory,
+        mode: currentMode,
+        status: getTimerStatus(),
+        timeLeft,
+        currentSessionDuration,
+        elapsedFlowtime,
+        startedAt: getStartedTimestamp(),
+        expectedEndTime: getExpectedEndTimestamp(),
+        isOvertime: currentMode === 'turns' && isOvertime,
+        isIntervalRest,
+        currentCycle,
+        totalIntervalCycles,
+        intervalWorkTime,
+        intervalRestTime,
+        focusCount,
+        longBreakInterval,
+        modes,
+        deadlineTarget,
+        turnsNames,
+        currentTurnIndex,
+        cookingName,
+        taskTitle: currentTaskText ? currentTaskText.textContent : '',
+        now: Date.now()
+    });
+}
+
+function renderSessionTimeline(viewModel) {
+    if (!sessionTimelineEl) return;
+
+    const items = viewModel && viewModel.timeline ? viewModel.timeline.items : null;
+    if (!items || items.length < 2) {
+        sessionTimelineEl.classList.add('hidden');
+        sessionTimelineEl.innerHTML = '';
+        return;
+    }
+
+    const activeIndex = Math.max(0, viewModel.timeline.activeIndex || 0);
+    let visible = items.map((item, index) => ({ ...item, index }));
+    let omittedBefore = false;
+    let omittedAfter = false;
+
+    // Keep very long sequences compact while still showing context around the current step
+    if (visible.length > 18) {
+        const start = Math.max(0, activeIndex - 3);
+        const end = Math.min(visible.length, activeIndex + 6);
+        omittedBefore = start > 0;
+        omittedAfter = end < visible.length;
+        visible = visible.slice(start, end);
+    }
+
+    const steps = [];
+    if (omittedBefore) steps.push('<span class="timeline-arrow" aria-hidden="true">…</span>');
+
+    visible.forEach(item => {
+        const duration = item.durationMins
+            ? item.durationMins
+            : (item.durationSeconds ? Math.round(item.durationSeconds / 60) : null);
+        const durationText = duration ? ` · ${duration}m` : '';
+        const classes = [
+            'timeline-step',
+            item.type === 'rest' ? 'rest' : 'work',
+            item.state === 'completed' ? 'completed' : '',
+            item.state === 'current' ? 'current' : ''
+        ].filter(Boolean).join(' ');
+        steps.push(
+            `<span class="${classes}" title="${escapeHtml(item.label)}${durationText}">` +
+            `${escapeHtml(item.label)}${durationText}</span>`
+        );
+    });
+
+    if (omittedAfter) steps.push('<span class="timeline-arrow" aria-hidden="true">…</span>');
+
+    sessionTimelineEl.innerHTML = steps.join('<span class="timeline-arrow" aria-hidden="true">→</span>');
+    sessionTimelineEl.classList.remove('hidden');
+}
+
+function updateStatusBadge(status) {
+    if (!timerStatusBadge) return;
+    const labels = {
+        ready: 'Ready',
+        running: 'Running',
+        paused: 'Paused',
+        completed: 'Completed'
+    };
+    timerStatusBadge.textContent = labels[status] || labels.ready;
+    timerStatusBadge.className = `status-badge ${status}`;
+}
+
+function buildStageActivityLabel(viewModel) {
+    if (!viewModel) return '';
+
+    if (currentMode === 'turns' && turnsNames.length > 0) {
+        return turnsNames[currentTurnIndex] || '';
+    }
+    if (currentMode === 'cooking') {
+        return cookingName || 'Cooking Timer';
+    }
+    if (currentMode === 'focus' && viewModel.activityLabel) {
+        return viewModel.activityLabel;
+    }
+    if (currentMode === 'interval') {
+        const phase = isIntervalRest ? 'Rest' : 'Work';
+        return `Round ${currentCycle} of ${totalIntervalCycles} · ${phase}`;
+    }
+    if (currentMode === 'breath' && breathInstruction && !breathInstruction.classList.contains('hidden')) {
+        return `Breathing · ${MODE_NAME_MAP[currentMode] || 'Breathing'}`;
+    }
+    return '';
+}
+
+function updateStageContext(viewModel, status) {
+    const activity = buildStageActivityLabel(viewModel);
+    if (stageActivityTag) {
+        if (activity) {
+            stageActivityTag.textContent = activity;
+            stageActivityTag.classList.remove('hidden');
+        } else {
+            stageActivityTag.classList.add('hidden');
+            stageActivityTag.textContent = '';
+        }
+    }
+
+    if (fullscreenActivityLabel) {
+        const categoryLabel = CATEGORY_META[currentCategory]?.label || currentCategory;
+        const modeLabel = MODE_NAME_MAP[currentMode] || currentMode;
+        fullscreenActivityLabel.textContent = activity
+            ? `${categoryLabel} · ${activity}`
+            : `${categoryLabel} · ${modeLabel}`;
+    }
+
+    if (titleDisplay) {
+        titleDisplay.dataset.status = status;
+    }
+}
+
+function updateTimerControls(status) {
+    if (!startBtn) return;
+
+    if (currentMode === 'flowtime') {
+        startBtn.textContent = status === 'running' ? 'Stop & Break' : 'Start';
+        startBtn.setAttribute('aria-label', status === 'running' ? 'Stop flowtime and take a break' : 'Start flowtime');
+    } else if (status === 'running') {
+        startBtn.textContent = 'Pause';
+        startBtn.setAttribute('aria-label', 'Pause timer');
+    } else if (status === 'paused') {
+        // Keep the familiar label for compatibility while exposing the real action to assistive tech
+        startBtn.textContent = 'Start';
+        startBtn.setAttribute('aria-label', 'Resume timer');
+    } else if (status === 'completed' && completionState) {
+        startBtn.textContent = 'Start Again';
+        startBtn.setAttribute('aria-label', 'Start again');
+    } else {
+        startBtn.textContent = 'Start';
+        startBtn.setAttribute('aria-label', 'Start timer');
+    }
+
+    const supportsSkip = ['focus', 'short', 'long', 'interval'].includes(currentMode);
+    if (skipBtn) skipBtn.classList.toggle('hidden', !supportsSkip);
+
+    const supportsAdjust = !['flowtime', 'stopwatch', 'deadline', 'multi', 'grill'].includes(currentMode);
+    if (quickAdjustControls) quickAdjustControls.classList.toggle('hidden', !supportsAdjust);
+}
+
+function syncTimerPresentation(viewModel) {
+    if (!viewModel || !timerPresentationRefs || !window.TimerPresentations || !displayPrefs) return;
+
+    const visualisation = getActiveVisualisation();
+    const effectivePrefs = {
+        ...displayPrefs,
+        visualisation
+    };
+
+    window.TimerPresentations.renderMainTimer(
+        timerPresentationRefs,
+        viewModel,
+        effectivePrefs,
+        {
+            formatClockTime: (timestamp, format) => window.TimerEngine
+                ? window.TimerEngine.formatClockTime(timestamp, format)
+                : '',
+            formatDurationSeconds,
+            escapeHtml
+        }
+    );
+}
+
+function updateTimerExperience() {
+    const viewModel = buildTimerViewModelForDisplay();
+    if (!viewModel) return;
+
+    const status = getTimerStatus();
+    updateStatusBadge(status);
+    updateStageContext(viewModel, status);
+    updateTimerControls(status);
+    syncTimerPresentation(viewModel);
+    renderSessionTimeline(viewModel);
+}
+
+function saveDisplayPrefs() {
+    writeStoredJson('pomodoroTimerDisplay', displayPrefs);
+}
+
+function saveAudioPrefs() {
+    writeStoredJson('pomodoroAudioPreferences', audioPrefs);
+}
+
+// --- Timer Display Settings UI (Layer 3) ---
+
+function getVizScopeValue() {
+    return vizScopeSelect && vizScopeSelect.value === 'global' ? 'global' : 'current';
+}
+
+function getEffectiveVizStyleId() {
+    return getActiveVisualisation();
+}
+
+function getConfiguredVizStyleId() {
+    if (getVizScopeValue() === 'global') {
+        return displayPrefs.globalVisualisation || '';
+    }
+    return displayPrefs.categoryVisualisations[currentCategory] || '';
+}
+
+function renderVizStyleGrid() {
+    if (!vizStyleGrid || !window.TimerPresentations) return;
+    const activeStyle = getConfiguredVizStyleId() || getEffectiveVizStyleId();
+    vizStyleGrid.innerHTML = window.TimerPresentations.VISUALISATION_META.map(meta => `
+        <button type="button" class="viz-style-option${meta.id === activeStyle ? ' active' : ''}"
+            data-viz-id="${meta.id}" role="radio" aria-checked="${meta.id === activeStyle ? 'true' : 'false'}">
+            <strong>${escapeHtml(meta.label)}</strong>
+            <span>${escapeHtml(meta.desc)}</span>
+        </button>
+    `).join('');
+}
+
+function updateVizPreview(styleId) {
+    if (!vizPreviewBox || !window.TimerPresentations) return;
+    const id = styleId || getConfiguredVizStyleId() || getEffectiveVizStyleId();
+    window.TimerPresentations.renderPreview(vizPreviewBox, id, displayPrefs.segmentCount);
+    if (vizPreviewName) {
+        const meta = window.TimerPresentations.VISUALISATION_META.find(m => m.id === id);
+        vizPreviewName.textContent = meta ? meta.label : id;
+    }
+    if (segmentCountGroup) {
+        segmentCountGroup.classList.toggle('hidden', !(id === 'segments' || displayPrefs.useDynamicVisualisation));
+    }
+}
+
+function applyVizStyle(styleId) {
+    if (!window.TimerEngine || !window.TimerEngine.VALID_VISUALISATIONS.has(styleId) || !displayPrefs) return;
+    if (getVizScopeValue() === 'global') {
+        displayPrefs.globalVisualisation = styleId;
+    } else {
+        displayPrefs.categoryVisualisations[currentCategory] = styleId;
+    }
+    saveDisplayPrefs();
+    renderVizStyleGrid();
+    updateVizPreview(styleId);
+    updateDisplay();
+}
+
+function syncDisplaySettingsUI() {
+    if (!displayPrefs) return;
+    if (vizScopeSelect) vizScopeSelect.value = 'current';
+    if (segmentCountSelect) segmentCountSelect.value = String(displayPrefs.segmentCount);
+    if (dynamicVizToggle) dynamicVizToggle.checked = Boolean(displayPrefs.useDynamicVisualisation);
+    if (progressDirectionSelect) progressDirectionSelect.value = displayPrefs.progressDirection;
+    if (timerSizeSelect) timerSizeSelect.value = displayPrefs.size;
+    if (timerAnimationSelect) timerAnimationSelect.value = displayPrefs.animation;
+    if (timerAppearanceSelect) timerAppearanceSelect.value = displayPrefs.appearance;
+    if (timeFormatSelect) timeFormatSelect.value = displayPrefs.timeFormat;
+    Object.entries(infoToggles).forEach(([key, el]) => {
+        if (el) el.checked = Boolean(displayPrefs.info[key]);
+    });
+    renderVizStyleGrid();
+    updateVizPreview();
+}
+
+function syncAudioSettingsUI() {
+    if (!audioPrefs) return;
+    const pct = Math.round(Math.max(0, Math.min(1, audioPrefs.volume)) * 100);
+    if (soundVolumeInput) soundVolumeInput.value = String(pct);
+    if (soundVolumeLabel) soundVolumeLabel.textContent = `${pct}%`;
+    if (startSoundToggle) startSoundToggle.checked = Boolean(audioPrefs.startSound);
+    if (pauseSoundToggle) pauseSoundToggle.checked = Boolean(audioPrefs.pauseSound);
+    if (completionSoundToggle) completionSoundToggle.checked = Boolean(audioPrefs.completionSound);
+    const masterToggle = document.getElementById('sound-toggle');
+    if (masterToggle) masterToggle.checked = Boolean(soundEnabled && audioPrefs.enabled);
+}
+
+function switchSettingsTab(tabName) {
+    settingsTabs.forEach(btn => {
+        const active = btn.dataset.tab === tabName;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    settingsTabPanels.forEach(panel => {
+        panel.classList.toggle('hidden', panel.dataset.tabPanel !== tabName);
+    });
+    if (tabName === 'appearance') {
+        renderVizStyleGrid();
+        updateVizPreview();
+    }
+}
+
+function bindTimerSettingsUI() {
+    settingsTabs.forEach(btn => {
+        btn.addEventListener('click', () => switchSettingsTab(btn.dataset.tab));
+    });
+
+    if (closeSettingsX) {
+        closeSettingsX.addEventListener('click', () => closeModalBtn.click());
+    }
+
+    if (vizScopeSelect) {
+        vizScopeSelect.addEventListener('change', () => {
+            renderVizStyleGrid();
+            updateVizPreview();
+        });
+    }
+
+    if (vizStyleGrid) {
+        vizStyleGrid.addEventListener('click', (event) => {
+            const option = event.target.closest('.viz-style-option');
+            if (option && option.dataset.vizId) applyVizStyle(option.dataset.vizId);
+        });
+    }
+
+    if (segmentCountSelect) {
+        segmentCountSelect.addEventListener('change', () => {
+            displayPrefs.segmentCount = parseInt(segmentCountSelect.value, 10) || 12;
+            saveDisplayPrefs();
+            updateVizPreview();
+            updateDisplay();
+        });
+    }
+
+    if (dynamicVizToggle) {
+        dynamicVizToggle.addEventListener('change', () => {
+            displayPrefs.useDynamicVisualisation = dynamicVizToggle.checked;
+            saveDisplayPrefs();
+            renderVizStyleGrid();
+            updateVizPreview();
+            updateDisplay();
+        });
+    }
+
+    const displaySelectBindings = [
+        [progressDirectionSelect, 'progressDirection'],
+        [timerSizeSelect, 'size'],
+        [timerAnimationSelect, 'animation'],
+        [timerAppearanceSelect, 'appearance'],
+        [timeFormatSelect, 'timeFormat']
+    ];
+    displaySelectBindings.forEach(([el, key]) => {
+        if (!el) return;
+        el.addEventListener('change', () => {
+            displayPrefs[key] = el.value;
+            saveDisplayPrefs();
+            updateDisplay();
+        });
+    });
+
+    const infoBindings = {
+        remaining: infoToggles.remaining,
+        elapsed: infoToggles.elapsed,
+        startTime: infoToggles.startTime,
+        endTime: infoToggles.endTime,
+        totalDuration: infoToggles.totalDuration,
+        routineFinish: infoToggles.routineFinish
+    };
+    Object.entries(infoBindings).forEach(([key, el]) => {
+        if (!el) return;
+        el.addEventListener('change', () => {
+            displayPrefs.info[key] = el.checked;
+            saveDisplayPrefs();
+            updateDisplay();
+        });
+    });
+
+    if (soundVolumeInput) {
+        soundVolumeInput.addEventListener('input', () => {
+            const pct = parseInt(soundVolumeInput.value, 10) || 0;
+            audioPrefs.volume = pct / 100;
+            if (soundVolumeLabel) soundVolumeLabel.textContent = `${pct}%`;
+            if (alarmSound) alarmSound.volume = audioPrefs.volume;
+            saveAudioPrefs();
+        });
+    }
+
+    [[startSoundToggle, 'startSound'], [pauseSoundToggle, 'pauseSound'], [completionSoundToggle, 'completionSound']]
+        .forEach(([el, key]) => {
+            if (!el) return;
+            el.addEventListener('change', () => {
+                audioPrefs[key] = el.checked;
+                saveAudioPrefs();
+            });
+        });
+}
+
+function bindCentralTimerControls() {
+    if (fullscreenBtn) fullscreenBtn.addEventListener('click', enterFullscreenFocus);
+    if (exitFullscreenBtn) exitFullscreenBtn.addEventListener('click', exitFullscreenFocus);
+
+    if (customizeTimerBtn) {
+        customizeTimerBtn.addEventListener('click', () => openSettingsModal('appearance'));
+    }
+
+    if (skipBtn) {
+        skipBtn.addEventListener('click', () => skipCurrentSession());
+    }
+
+    document.querySelectorAll('.adjust-time-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const delta = parseInt(btn.dataset.adjust, 10);
+            if (delta) adjustCurrentDuration(delta);
+        });
+    });
+
+    document.addEventListener('keydown', (event) => {
+        const tag = (event.target && event.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target.isContentEditable) return;
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+        if (event.key === 'f' || event.key === 'F') {
+            event.preventDefault();
+            toggleFullscreenFocus();
+        } else if (event.key === 'Escape' && isFullscreenFocus) {
+            exitFullscreenFocus();
+        }
+    });
+}
+
+function getAudioContext() {
+    if (audioContext) return audioContext;
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (!Context) return null;
+    audioContext = new Context();
+    return audioContext;
+}
+
+function playFeedback(kind) {
+    if (!audioPrefs || !audioPrefs.enabled || !soundEnabled) return false;
+    if (kind === 'start' && !audioPrefs.startSound) return false;
+    if (kind === 'pause' && !audioPrefs.pauseSound) return false;
+    if (kind === 'completion' && !audioPrefs.completionSound) return false;
+
+    // Completion reuses the existing alarm asset; start/pause use a tiny generated cue.
+    if (kind === 'completion' && alarmSound) {
+        alarmSound.volume = Math.max(0, Math.min(1, audioPrefs.volume));
+        alarmSound.currentTime = 0;
+        alarmSound.play().catch(() => {});
+        return true;
+    }
+
+    const context = getAudioContext();
+    if (!context) return false;
+    if (context.state === 'suspended') context.resume().catch(() => {});
+
+    try {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.type = 'sine';
+        oscillator.frequency.value = kind === 'pause' ? 392 : 523;
+        const volume = Math.max(0, Math.min(1, audioPrefs.volume)) * 0.12;
+        gain.gain.setValueAtTime(0.0001, context.currentTime);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), context.currentTime + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.16);
+        oscillator.connect(gain);
+        gain.connect(context.destination);
+        oscillator.start();
+        oscillator.stop(context.currentTime + 0.18);
+        return true;
+    } catch (error) {
+        return false;
+    }
+}
+
+function showCompletionExperience(context = {}) {
+    completionState = {
+        category: context.category || currentCategory,
+        mode: context.mode || currentMode,
+        nextMode: context.nextMode || null,
+        at: Date.now()
+    };
+
+    // Reflect the completed state in the badge, controls and timer shell.
+    if (typeof updateDisplay === 'function') updateDisplay();
+
+    if (!completionBanner) return;
+
+    completionBanner.classList.remove('hidden');
+    if (completionTitle) {
+        completionTitle.textContent = context.title || 'Session Complete!';
+    }
+    if (completionSubtitle) {
+        completionSubtitle.textContent = context.subtitle || 'Take a moment before continuing.';
+    }
+    if (!completionActions) return;
+
+    completionActions.innerHTML = '';
+    const addAction = (label, handler, primary = false) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = primary ? 'btn-chip' : 'btn-chip subtle';
+        button.textContent = label;
+        button.addEventListener('click', () => {
+            hideCompletionExperience();
+            handler();
+        });
+        completionActions.appendChild(button);
+    };
+
+    if (context.category === 'focus') {
+        if (context.nextMode) {
+            const nextLabel = MODE_NAME_MAP[context.nextMode] || 'Next Session';
+            addAction(`Start ${nextLabel}`, () => startNextSession(context.nextMode), true);
+        }
+        addAction('Start Focus', () => {
+            switchMode('focus');
+            startTimer();
+        });
+        addAction('Stop Sequence', () => {
+            clearActiveRun();
+            isRunning = false;
+            hideCompletionExperience();
+            if (typeof updateDisplay === 'function') updateDisplay();
+        });
+    } else {
+        addAction('Start Again', () => {
+            resetTimer();
+            startTimer();
+        }, true);
+        if (context.allowExtend) {
+            addAction('Add 5 min', () => {
+                adjustCurrentDuration(300);
+            });
+        }
+    }
+
+    addAction('Dismiss', () => {});
+}
+
+function hideCompletionExperience() {
+    if (completionBanner) completionBanner.classList.add('hidden');
+    if (completionState && (Date.now() - completionState.at) > 1000) {
+        completionState = null;
+    }
+}
+
+function startNextSession(mode) {
+    if (!mode) return;
+    if (MODE_TO_CATEGORY[mode] && MODE_TO_CATEGORY[mode] !== currentCategory) {
+        switchCategory(MODE_TO_CATEGORY[mode], { restore: true, targetMode: mode });
+    } else {
+        renderModeView(mode, { preserveState: true });
+    }
+    startTimer();
+}
+
+function adjustCurrentDuration(deltaSeconds) {
+    if (!deltaSeconds) return;
+    if (['flowtime', 'stopwatch', 'deadline', 'multi', 'grill'].includes(currentMode)) return;
+
+    const now = Date.now();
+    const wasRunning = isRunning && isViewingActiveRun();
+
+    if (wasRunning) {
+        const nextRemaining = Math.max(0, timeLeft + deltaSeconds);
+        currentSessionDuration = Math.max(1, currentSessionDuration + deltaSeconds);
+        timeLeft = nextRemaining;
+        expectedEndTime = now + (nextRemaining * 1000);
+        if (activeRun) {
+            activeRun.expectedEndTime = expectedEndTime;
+            if (nextRemaining <= 0) activeRun.expectedEndTime = now;
+        }
+    } else {
+        const nextRemaining = Math.max(0, timeLeft + deltaSeconds);
+        currentSessionDuration = Math.max(1, currentSessionDuration + deltaSeconds);
+        timeLeft = nextRemaining;
+        if (!sessionStartedAt && timeLeft < currentSessionDuration) {
+            sessionStartedAt = now - ((currentSessionDuration - timeLeft) * 1000);
+        }
+    }
+
+    snapshotCurrentCategoryState();
+    saveTimerSessionState();
+    updateDisplay();
+}
+
+function skipCurrentSession() {
+    if (currentMode === 'turns') {
+        nextTurn(true);
+        return;
+    }
+
+    if (['focus', 'short', 'long'].includes(currentMode)) {
+        const hasProgress = timeLeft < currentSessionDuration * 0.9;
+        if (hasProgress && isRunning && !confirm('Skip the current session? Progress will not be saved.')) {
+            return;
+        }
+        if (currentMode === 'focus') {
+            focusCount++;
+            localStorage.setItem('pomodoroSessionSettings', JSON.stringify({
+                autoStartBreaks,
+                autoStartWork,
+                longBreakInterval,
+                focusCount,
+                flowtimeRatio
+            }));
+        }
+        clearActiveRun();
+        isRunning = false;
+        sessionStartedAt = null;
+        handleAutoTransition(true);
+        updateDisplay();
+        return;
+    }
+
+    if (currentMode === 'interval') {
+        timeLeft = 0;
+        handleIntervalTick(Date.now());
+        updateDisplay();
+    }
+}
+
+function toggleFullscreenFocus() {
+    if (isFullscreenFocus) {
+        exitFullscreenFocus();
+    } else {
+        enterFullscreenFocus();
+    }
+}
+
+function enterFullscreenFocus() {
+    isFullscreenFocus = true;
+    document.body.classList.add('fullscreen-focus');
+    if (fullscreenTopbar) fullscreenTopbar.classList.remove('hidden');
+
+    const root = document.documentElement;
+    if (root.requestFullscreen && !document.fullscreenElement) {
+        root.requestFullscreen().catch(() => {
+            // Distraction-free fallback layout remains active when native fullscreen is blocked
+        });
+    }
+    updateDisplay();
+}
+
+function exitFullscreenFocus() {
+    isFullscreenFocus = false;
+    document.body.classList.remove('fullscreen-focus');
+    if (fullscreenTopbar) fullscreenTopbar.classList.add('hidden');
+    if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+    }
+    updateDisplay();
+}
+
+document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && isFullscreenFocus) {
+        isFullscreenFocus = false;
+        document.body.classList.remove('fullscreen-focus');
+        if (fullscreenTopbar) fullscreenTopbar.classList.add('hidden');
+        updateDisplay();
+    }
+});
 
 function updateDisplay() {
     const displayTime = currentMode === 'flowtime' ? elapsedFlowtime : timeLeft;
@@ -895,6 +1770,9 @@ function updateDisplay() {
     // Cursor cue for editable countdowns
     timeDisplay.style.cursor = EDITABLE_TIME_MODES.has(currentMode) ? 'pointer' : 'default';
     timeDisplay.title = EDITABLE_TIME_MODES.has(currentMode) ? 'Click to set custom time' : '';
+
+    // Layer 2/3: visualisation, time information, timeline and contextual controls
+    updateTimerExperience();
 }
 
 function saveSettings() {
@@ -908,6 +1786,8 @@ function saveSettings() {
     const newAutoStartWork = inputs.autoStartWork.checked;
     const newFlowtimeRatio = parseInt(inputs.flowtimeRatio.value);
     const newTheme = inputs.theme.value;
+
+    const durationsChanged = newFocus !== modes.focus || newShort !== modes.short || newLong !== modes.long;
 
     if (newFocus > 0) modes.focus = newFocus;
     if (newShort > 0) modes.short = newShort;
@@ -934,7 +1814,7 @@ function saveSettings() {
 
     settingsModal.classList.remove('open');
     calculateHistoryStats();
-    if (!isRunning && currentCategory === 'focus' && ['focus', 'short', 'long'].includes(currentMode)) {
+    if (durationsChanged && !isRunning && currentCategory === 'focus' && ['focus', 'short', 'long'].includes(currentMode)) {
         resetTimer();
     }
 }
@@ -1073,7 +1953,7 @@ function handleIntervalTick(now = Date.now()) {
                 currentSessionDuration = intervalRestTime;
                 expectedEndTime = activeRun.expectedEndTime;
             }
-            if (soundEnabled) alarmSound.play().catch(e => console.log('Audio error', e));
+            playFeedback('completion');
         } else {
             sportState.isIntervalRest = false;
             sportState.currentCycle = (sportState.currentCycle || 1) + 1;
@@ -1092,7 +1972,7 @@ function handleIntervalTick(now = Date.now()) {
                     startBtn.textContent = 'Start';
                     updateDisplay();
                 }
-                if (soundEnabled) alarmSound.play().catch(e => console.log('Audio error', e));
+                playFeedback('completion');
                 showNotification('Interval workout complete!');
                 updateActiveTimerBanner();
                 return true;
@@ -1109,7 +1989,7 @@ function handleIntervalTick(now = Date.now()) {
                 currentSessionDuration = intervalWorkTime;
                 expectedEndTime = activeRun.expectedEndTime;
             }
-            if (soundEnabled) alarmSound.play().catch(e => console.log('Audio error', e));
+            playFeedback('completion');
         }
     }
     return false;
@@ -1699,6 +2579,7 @@ function pauseActiveRun() {
     }
 
     clearActiveRun();
+    playFeedback('pause');
     saveTimerSessionState();
     updateActiveTimerBanner();
     updateDisplay();
@@ -1709,6 +2590,10 @@ function startBackgroundRun(category, mode) {
     const catState = categoryStates[category];
     const dur = catState.timeLeft ?? getDefaultDurationForMode(mode);
 
+    if (!catState.sessionStartedAt && mode !== 'deadline') {
+        catState.sessionStartedAt = now;
+    }
+
     activeRun = {
         category,
         mode,
@@ -1718,6 +2603,7 @@ function startBackgroundRun(category, mode) {
         expectedStartTime: (mode === 'flowtime')
             ? now - ((catState.elapsedFlowtime || 0) * 1000)
             : ((mode === 'stopwatch' || (mode === 'turns' && catState.isOvertime)) ? now - (dur * 1000) : null),
+        startedAt: (mode === 'deadline') ? null : (catState.sessionStartedAt || now),
         breathPhaseStartTime: null
     };
     startTickerLoop();
@@ -1773,7 +2659,7 @@ function startTickerLoop() {
                 if (viewing) timeLeft = remaining;
 
                 if (remaining <= 0) {
-                    if (soundEnabled) alarmSound.play().catch(e => console.log('Audio error', e));
+                    playFeedback('completion');
                     showNotification('Turn finished!');
 
                     if (autoAdvanceTurns) {
@@ -1832,10 +2718,10 @@ function startTickerLoop() {
                 isRunning = false;
                 startBtn.textContent = 'Start';
             }
+            catState.sessionStartedAt = null;
+            if (viewing) sessionStartedAt = null;
 
-            if (soundEnabled) {
-                alarmSound.play().catch(e => console.log('Audio error', e));
-            }
+            playFeedback('completion');
             showNotification();
 
             if (completedMode === 'breath') {
@@ -1886,11 +2772,26 @@ function startTickerLoop() {
                 updateDisplay();
             }
 
+            let nextMode = null;
             if (completedCategory === 'focus') {
-                handleAutoTransition(viewing);
+                nextMode = handleAutoTransition(viewing);
             }
             saveTimerSessionState();
             updateActiveTimerBanner();
+
+            // Inline completion experience (only when nothing auto-started)
+            if (viewing && !isRunning) {
+                showCompletionExperience({
+                    category: completedCategory,
+                    mode: completedMode,
+                    nextMode,
+                    title: completedMode === 'focus' ? 'Focus session complete!' : 'Session complete!',
+                    subtitle: nextMode
+                        ? `Up next: ${MODE_NAME_MAP[nextMode] || nextMode}`
+                        : 'Take a moment before continuing.',
+                    allowExtend: ['countdown', 'cooking', 'microbreak', 'turns'].includes(completedMode)
+                });
+            }
         }
     }, 1000);
 }
@@ -1939,6 +2840,7 @@ function startTimer() {
 
     isRunning = true;
     startBtn.textContent = currentMode === 'flowtime' ? 'Stop & Break' : 'Pause';
+    hideCompletionExperience();
 
     if (currentMode === 'flowtime') {
         expectedStartTime = now - (elapsedFlowtime * 1000);
@@ -1957,18 +2859,29 @@ function startTimer() {
         expectedStartTime = null;
     }
 
+    // Preserve the real session start across pause/resume so start/end math stays correct.
+    if (!sessionStartedAt && currentMode !== 'deadline') {
+        sessionStartedAt = (currentMode === 'flowtime' || currentMode === 'stopwatch' || (currentMode === 'turns' && isOvertime))
+            ? expectedStartTime
+            : now;
+    }
+    const startedAtForRun = (currentMode === 'deadline') ? null : (sessionStartedAt || now);
+
     snapshotCurrentCategoryState();
     activeRun = {
         category: currentCategory,
         mode: currentMode,
         expectedEndTime,
         expectedStartTime,
+        startedAt: startedAtForRun,
         breathPhaseStartTime: null
     };
 
+    playFeedback('start');
     startTickerLoop();
     saveTimerSessionState();
     updateActiveTimerBanner();
+    updateDisplay();
 }
 
 function handleAutoTransition(updateForeground = true) {
@@ -2002,6 +2915,8 @@ function handleAutoTransition(updateForeground = true) {
             startBackgroundRun('focus', nextMode);
         }
     }
+
+    return nextMode;
 }
 
 function stopFlowtime() {
@@ -2044,6 +2959,8 @@ function pauseTimer() {
         expectedEndTime = null;
         expectedStartTime = null;
         breathPhaseStartTime = null;
+        playFeedback('pause');
+        updateDisplay();
     }
 }
 
@@ -2099,6 +3016,10 @@ function resetTimer() {
     expectedEndTime = null;
     expectedStartTime = null;
     breathPhaseStartTime = null;
+    sessionStartedAt = null;
+    if (categoryStates[currentCategory]) {
+        categoryStates[currentCategory].sessionStartedAt = null;
+    }
 
     circle.style.strokeDashoffset = 0;
     if (phaseCircle) phaseCircle.style.strokeDashoffset = phaseCircle.getTotalLength ? phaseCircle.getTotalLength() : phaseCircumference;
@@ -2532,13 +3453,22 @@ function loadSettings() {
     if (savedSound !== null) {
         soundEnabled = savedSound === 'true';
     }
+    if (audioPrefs && typeof audioPrefs.enabled === 'boolean') {
+        soundEnabled = soundEnabled && audioPrefs.enabled;
+    }
     soundToggle.checked = soundEnabled;
+    if (alarmSound) alarmSound.volume = Math.max(0, Math.min(1, audioPrefs?.volume ?? 0.7));
+    syncAudioSettingsUI();
 }
 
-function openSettingsModal() {
+function openSettingsModal(tab = 'general') {
+    if (typeof tab !== 'string') tab = 'general';
     settingsModal.classList.add('open');
-    soundToggle.checked = soundEnabled;
+    soundToggle.checked = soundEnabled && Boolean(audioPrefs?.enabled);
     inputs.preset.value = 'custom';
+    syncDisplaySettingsUI();
+    syncAudioSettingsUI();
+    switchSettingsTab(tab);
 }
 
 function openHistoryModal() {
@@ -2559,7 +3489,9 @@ inputs.theme.addEventListener('change', (e) => {
 
 closeModalBtn.addEventListener('click', () => {
     soundEnabled = soundToggle.checked;
+    audioPrefs.enabled = soundEnabled;
     localStorage.setItem('pomodoroSound', soundEnabled);
+    saveAudioPrefs();
     saveSettings();
 });
 
@@ -2687,11 +3619,9 @@ function checkMultiTimerLoop() {
 }
 
 function playMultiTimerSound(name) {
-    if (soundEnabled) {
-        alarmSound.play().catch(e => console.log(e));
-        if ('Notification' in window && Notification.permission === 'granted') {
-            new Notification('Kitchen Timer', { body: `${name} is done!` });
-        }
+    playFeedback('completion');
+    if (soundEnabled && 'Notification' in window && Notification.permission === 'granted') {
+        new Notification('Kitchen Timer', { body: `${name} is done!` });
     }
 }
 
@@ -2920,11 +3850,9 @@ function checkGrillLoop() {
 }
 
 function playGrillSound(name) {
-    if (soundEnabled) {
-        alarmSound.play().catch(e => console.log(e));
-        if ('Notification' in window && Notification.permission === 'granted') {
-            new Notification('Grill Master', { body: `${name} is ready! 🍽️` });
-        }
+    playFeedback('completion');
+    if (soundEnabled && 'Notification' in window && Notification.permission === 'granted') {
+        new Notification('Grill Master', { body: `${name} is ready! 🍽️` });
     }
 }
 
