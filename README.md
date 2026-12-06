@@ -64,6 +64,8 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Daily & Weekly Summaries**: Ultra-robust date tracking with Monday-start weeks.
 
 ### 🎨 Design & UX
+- **Global Active Timers Dashboard (v1.19.5)**: New sidebar and mobile destination that aggregates every running and paused timer across all categories in one place. Cards show live remaining time, progress, status, optional start and finish times, and quick controls for pause, resume, reset, stop, add or subtract time, plus Open to jump straight back to the timer in its category. Includes running, paused and completed counts, a recently completed section, smart sorting (running first, closest to completion near the top), and a responsive layout with secondary actions tucked into an accessible menu on mobile.
+- **Accurate Pause Sync (v1.19.5)**: Pausing a Kitchen multi-timer or grill timer now stores the live remaining time immediately, so progress stays correct even when a timer is paused between loop ticks.
 - **Contextual Activity Layout (v1.19.3+)**: Dedicated activity navigation (desktop sidebar & compact mobile/tablet top bar) that adapts the workspace per category (Focus, Health, Sport, Kitchen, Utility, Family) while moving History and Settings to secondary navigation.
 - **Non-Destructive Category Switching (v1.19.3+)**: Running timers keep ticking in the background when browsing other categories, surfaced via a live status banner with one-click Return/Pause, plus full state & category persistence across refreshes.
 - **Glassmorphism Design**: Modern UI with calm gradient backgrounds and accessible theme contrast.

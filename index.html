@@ -91,6 +91,15 @@
 
             <!-- Secondary Navigation -->
             <div class="nav-secondary">
+                <button id="active-timers-btn" class="secondary-nav-btn active-timers-nav-btn" type="button">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9"></circle>
+                        <path d="M12 7v5l3 2"></path>
+                        <path d="M4.5 4.5 6 6"></path>
+                    </svg>
+                    <span>Active Timers</span>
+                    <span id="active-timers-nav-count" class="nav-timer-count hidden" aria-label="Running timers">0</span>
+                </button>
                 <button id="history-btn" class="secondary-nav-btn" type="button">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
@@ -111,6 +120,61 @@
 
         <!-- Contextual Main Workspace -->
         <main class="workspace glass-card" id="main-workspace">
+            <!-- Global Active Timers Dashboard -->
+            <section id="active-timers-dashboard" class="active-timers-dashboard hidden" aria-labelledby="active-timers-title" aria-hidden="true">
+                <header class="timers-dashboard-header">
+                    <div class="timers-dashboard-context">
+                        <span class="category-badge">All activities</span>
+                        <h1 id="active-timers-title" class="title" tabindex="-1">Active Timers</h1>
+                        <p class="category-subtitle">Every running and paused timer across your activities, in one place.</p>
+                    </div>
+                    <button id="close-active-timers-btn" class="btn-chip subtle" type="button">Back to timer</button>
+                </header>
+
+                <div id="active-timers-summary" class="active-timers-summary" aria-live="polite">
+                    <span class="timer-summary-pill running">
+                        <span class="summary-dot" aria-hidden="true"></span>
+                        <strong id="summary-running-count">0</strong>
+                        <span class="summary-label">running</span>
+                    </span>
+                    <span class="timer-summary-pill paused">
+                        <span class="summary-dot" aria-hidden="true"></span>
+                        <strong id="summary-paused-count">0</strong>
+                        <span class="summary-label">paused</span>
+                    </span>
+                    <span class="timer-summary-pill completed">
+                        <span class="summary-dot" aria-hidden="true"></span>
+                        <strong id="summary-completed-count">0</strong>
+                        <span class="summary-label">completed</span>
+                    </span>
+                </div>
+
+                <div id="active-timers-list" class="active-timers-list"></div>
+
+                <div id="active-timers-empty" class="timers-empty-state hidden">
+                    <div class="empty-icon" aria-hidden="true">
+                        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="9"></circle>
+                            <path d="M12 7v5l3 2"></path>
+                        </svg>
+                    </div>
+                    <h2>No active timers</h2>
+                    <p>Start a focus session, a kitchen timer, or any other activity. It will show up here with live progress and quick controls.</p>
+                    <button id="empty-state-start-btn" class="btn primary small-btn" type="button">Start a timer</button>
+                </div>
+
+                <section id="completed-timers-section" class="completed-timers-section hidden" aria-labelledby="completed-timers-title">
+                    <div class="completed-timers-header">
+                        <div>
+                            <h2 id="completed-timers-title">Recently completed</h2>
+                            <p>Finished timers from your current session and recent activity.</p>
+                        </div>
+                        <button id="clear-completed-timers-btn" class="btn-chip subtle" type="button">Clear</button>
+                    </div>
+                    <div id="completed-timers-list" class="completed-timers-list"></div>
+                </section>
+            </section>
+
             <!-- Contextual Workspace Header -->
             <header class="workspace-header">
                 <div class="workspace-context">
@@ -137,6 +201,14 @@
                         </svg>
                     </button>
                     <div class="mobile-secondary-actions">
+                        <button id="mobile-active-timers-btn" class="btn icon-btn-ghost active-timers-mobile-btn" type="button" aria-label="Active Timers" title="Active Timers">
+                            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="9"></circle>
+                                <path d="M12 7v5l3 2"></path>
+                                <path d="M4.5 4.5 6 6"></path>
+                            </svg>
+                            <span id="mobile-active-timers-count" class="nav-timer-count mobile-nav-timer-count hidden" aria-hidden="true">0</span>
+                        </button>
                         <button id="mobile-history-btn" class="btn icon-btn-ghost" type="button" aria-label="View History" title="History">
                             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>

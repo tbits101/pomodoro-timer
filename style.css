@@ -246,6 +246,53 @@ body {
     color: var(--text-primary);
 }
 
+.active-timers-nav-btn {
+    position: relative;
+}
+
+.active-timers-nav-btn.active {
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+    font-weight: 600;
+}
+
+.active-timers-nav-btn.has-running .nav-timer-count,
+.active-timers-mobile-btn.has-running .nav-timer-count {
+    display: inline-flex;
+}
+
+.nav-timer-count {
+    margin-left: auto;
+    min-width: 1.35rem;
+    height: 1.35rem;
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: #22c55e;
+    color: #06240f;
+    font-size: 0.7rem;
+    font-weight: 700;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+}
+
+.active-timers-mobile-btn {
+    position: relative;
+}
+
+.mobile-nav-timer-count {
+    position: absolute;
+    top: -0.25rem;
+    right: -0.25rem;
+    margin-left: 0;
+    min-width: 1.05rem;
+    height: 1.05rem;
+    padding: 0 0.2rem;
+    font-size: 0.6rem;
+    border: 2px solid var(--glass-bg);
+    box-sizing: content-box;
+}
+
 /* === Main Contextual Workspace === */
 .workspace {
     padding: 2rem 2.25rem;
@@ -1093,6 +1140,501 @@ body.grill-mode .timer-stage {
     transition: width 1s linear;
 }
 
+/* === Global Active Timers Dashboard === */
+body.timers-view .workspace-header,
+body.timers-view .submode-container,
+body.timers-view .timer-stage,
+body.timers-view #multi-timer-dashboard,
+body.timers-view #grill-dashboard,
+body.timers-view .tertiary-area,
+body.timers-view .active-timer-banner,
+body.timers-view .fullscreen-topbar {
+    display: none !important;
+}
+
+.active-timers-dashboard {
+    width: 100%;
+    text-align: left;
+}
+
+.timers-dashboard-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1.15rem;
+}
+
+.timers-dashboard-context {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.timers-dashboard-header .title {
+    outline: none;
+}
+
+.active-timers-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    margin-bottom: 1.15rem;
+}
+
+.timer-summary-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.38rem 0.8rem;
+    border-radius: 999px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    font-weight: 500;
+}
+
+.timer-summary-pill strong {
+    color: var(--text-primary);
+    font-size: 0.92rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-muted);
+}
+
+.timer-summary-pill.running .summary-dot {
+    background: #22c55e;
+    box-shadow: 0 0 8px rgba(34, 197, 94, 0.75);
+}
+
+.timer-summary-pill.paused .summary-dot {
+    background: #f59e0b;
+}
+
+.timer-summary-pill.completed .summary-dot {
+    background: var(--accent);
+}
+
+.active-timers-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 0.95rem;
+    width: 100%;
+}
+
+.active-timer-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 1rem 1.05rem 1.05rem;
+    border-radius: 18px;
+    background: var(--card-bg);
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+}
+
+.active-timer-card::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 4px;
+    background: var(--text-muted);
+    opacity: 0.6;
+}
+
+.active-timer-card.running {
+    border-color: rgba(34, 197, 94, 0.55);
+    box-shadow: 0 8px 24px var(--glass-shadow);
+}
+
+.active-timer-card.running::before {
+    background: #22c55e;
+    opacity: 1;
+}
+
+.active-timer-card.paused {
+    border-color: rgba(245, 158, 11, 0.45);
+}
+
+.active-timer-card.paused::before {
+    background: #f59e0b;
+    opacity: 1;
+}
+
+.active-timer-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+}
+
+.active-timer-identity {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+}
+
+.active-timer-category {
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.active-timer-mode {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.active-timer-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.active-timer-status.running {
+    color: #15803d;
+    background: rgba(34, 197, 94, 0.14);
+}
+
+.active-timer-status.running .status-dot {
+    animation: pulse-dot 1.8s ease-in-out infinite;
+}
+
+.active-timer-status.paused {
+    color: #b45309;
+    background: rgba(245, 158, 11, 0.16);
+}
+
+body.dark-theme .active-timer-status.running,
+body:not(.light-theme) .active-timer-status.running {
+    color: #4ade80;
+}
+
+body.dark-theme .active-timer-status.paused,
+body:not(.light-theme) .active-timer-status.paused {
+    color: #fbbf24;
+}
+
+.active-timer-name {
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.active-timer-time {
+    font-size: 2.45rem;
+    line-height: 1;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+    margin: 0.15rem 0 0.1rem;
+}
+
+.active-timer-time.overtime {
+    color: #ef4444;
+}
+
+.active-timer-progress {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--surface-subtle);
+    overflow: hidden;
+}
+
+.active-timer-progress-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+    transition: width 1s linear;
+}
+
+.active-timer-card.running .active-timer-progress-fill {
+    background: linear-gradient(90deg, #22c55e, #16a34a);
+}
+
+.active-timer-card.paused .active-timer-progress-fill {
+    background: linear-gradient(90deg, #f59e0b, #d97706);
+}
+
+.active-timer-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    min-height: 0;
+}
+
+.active-timer-meta:empty {
+    display: none;
+}
+
+.active-timer-time-chip {
+    font-size: 0.74rem;
+    padding: 0.2rem 0.55rem;
+}
+
+.active-timer-time-chip .time-info-label {
+    font-size: 0.6rem;
+}
+
+.active-timer-time-chip .time-info-value {
+    font-size: 0.74rem;
+}
+
+.active-timer-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    margin-top: 0.15rem;
+}
+
+.active-timer-actions > .btn-chip {
+    padding: 0.42rem 0.85rem;
+    font-size: 0.78rem;
+}
+
+.timer-more-menu {
+    position: relative;
+    margin-left: auto;
+}
+
+.timer-more-menu summary {
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+}
+
+.timer-more-menu summary::-webkit-details-marker {
+    display: none;
+}
+
+.timer-more-menu[open] summary {
+    background: var(--surface-hover);
+}
+
+.timer-more-actions {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 0.4rem);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding: 0.45rem;
+    min-width: 180px;
+    border-radius: 12px;
+    background: var(--modal-bg, var(--surface-strong));
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 12px 30px var(--glass-shadow);
+    z-index: 20;
+}
+
+.timer-more-action {
+    padding: 0.34rem 0.65rem;
+    font-size: 0.74rem;
+}
+
+.timer-more-action.danger {
+    color: #ef4444;
+}
+
+.active-timer-actions .btn-chip.primary {
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+    border: 1px solid transparent;
+}
+
+.timers-empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    text-align: center;
+    padding: 2.75rem 1rem;
+    border-radius: 18px;
+    border: 1px dashed var(--border-subtle);
+    background: var(--surface-subtle);
+}
+
+.empty-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 3.4rem;
+    height: 3.4rem;
+    border-radius: 50%;
+    background: var(--surface-strong);
+    color: var(--accent);
+    margin-bottom: 0.25rem;
+}
+
+.timers-empty-state h2 {
+    font-size: 1.05rem;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.timers-empty-state p {
+    max-width: 360px;
+    font-size: 0.86rem;
+    line-height: 1.5;
+    color: var(--text-secondary);
+    margin: 0 0 0.5rem;
+}
+
+.completed-timers-section {
+    margin-top: 1.75rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.completed-timers-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.85rem;
+}
+
+.completed-timers-header h2 {
+    font-size: 1rem;
+    color: var(--text-primary);
+    margin: 0 0 0.15rem;
+}
+
+.completed-timers-header p {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    margin: 0;
+}
+
+.completed-timers-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.completed-timer-card {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.6rem 0.8rem;
+    border-radius: 12px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+}
+
+.completed-timer-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.55rem;
+    height: 1.55rem;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: rgba(34, 197, 94, 0.16);
+    color: #16a34a;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.completed-timer-details {
+    min-width: 0;
+    flex: 1;
+}
+
+.completed-timer-details h3 {
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0 0 0.1rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.completed-timer-context {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+}
+
+.completed-timer-figures {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    flex-shrink: 0;
+}
+
+.completed-timer-duration {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.completed-timer-when {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+@keyframes timer-highlight-pulse {
+    0%, 100% {
+        box-shadow: 0 0 0 0 rgba(34, 197, 94, 0);
+    }
+    50% {
+        box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.35);
+    }
+}
+
+.timer-card-highlight {
+    animation: timer-highlight-pulse 0.9s ease-in-out 2;
+}
+
+.timer-stage-highlight {
+    animation: timer-highlight-pulse 0.9s ease-in-out 2;
+    border-radius: 24px;
+}
+
 /* === Tertiary Area: Config Panels & Task Queue === */
 .tertiary-area {
     width: 100%;
@@ -1900,6 +2442,18 @@ input:checked + .slider:before {
         padding: 1.4rem 1.2rem;
         min-height: auto;
     }
+
+    .active-timers-list {
+        grid-template-columns: 1fr;
+    }
+
+    .timers-dashboard-header {
+        flex-direction: column;
+    }
+
+    .timers-dashboard-header #close-active-timers-btn {
+        align-self: flex-start;
+    }
 }
 
 @media (max-width: 520px) {
@@ -1964,6 +2518,37 @@ input:checked + .slider:before {
 
     .history-summary {
         grid-template-columns: 1fr;
+    }
+
+    .active-timer-card {
+        padding: 0.9rem 0.9rem 0.95rem;
+    }
+
+    .active-timer-time {
+        font-size: 2.05rem;
+    }
+
+    .active-timer-actions {
+        gap: 0.35rem;
+    }
+
+    .active-timer-actions > .btn-chip {
+        flex: 1 1 auto;
+        text-align: center;
+    }
+
+    .timer-more-menu {
+        margin-left: 0;
+    }
+
+    .timer-more-actions {
+        left: 0;
+        right: auto;
+        min-width: 170px;
+    }
+
+    .completed-timer-card {
+        align-items: flex-start;
     }
 }
 
