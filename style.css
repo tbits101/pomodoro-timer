@@ -775,7 +775,7 @@ body.grounding-mode .timer-display {
 
 /* Deadline Mode Display */
 .deadline-display {
-    font-size: 2.6rem;
+    font-size: clamp(2rem, 6vw, 2.6rem);
     word-break: break-word;
     display: flex;
     flex-wrap: wrap;
@@ -783,16 +783,25 @@ body.grounding-mode .timer-display {
     gap: 0.6rem;
     font-weight: 500;
     line-height: 1.25;
+    max-width: 100%;
 }
 
-body.deadline-mode .progress-ring {
+/* Deadlines have no meaningful progress denominator, so hide every
+   progress graphic and let the readout span the timer stage. */
+body.deadline-mode .timer-visual-shell .viz-graphic {
     display: none;
 }
 
-body.deadline-mode .timer-container {
+body.deadline-mode .timer-visual-shell[data-visualisation] .timer-display {
+    font-size: clamp(2rem, 6vw, 2.6rem);
+}
+
+body.deadline-mode .timer-visual-shell .timer-container {
     width: 100%;
+    max-width: 100%;
     height: auto;
     min-height: 120px;
+    padding: 0.5rem 0;
 }
 
 /* Turns Mode Display */

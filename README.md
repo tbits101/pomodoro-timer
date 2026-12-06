@@ -56,6 +56,7 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
   - **Persistent Deadlines**: Deadlines now survive page reloads and browser restarts.
   - **Smart Refresh**: Timer updates once per minute when far from deadline (>100m) to save resources, switching to second-by-second updates as the deadline approaches.
   - **Cleaner Interface**: Removed distractions (circular ring) for a focused countdown view.
+  - **Clear Progress-Free Display (v1.19.7)**: Deadline mode now explicitly hides every progress visualisation, since an absolute deadline has no meaningful progress denominator. The deadline readout and finish time stay centered and readable on every visualisation style and screen size.
 
 
 ### 📊 Tracking & History
@@ -129,7 +130,7 @@ No. Focus, Health, Sport, Utility, Family and the Kitchen Cook Timer share one m
 I've added a version log to the console. 
 1. Open Developer Tools (F12 or Right Click -> Inspect).
 2. Go to the "Console" tab.
-3. Look for the message: `Pomodoro Timer v1.19.6 (Build ...) - Loaded`.
+3. Look for the message: `Pomodoro Timer v1.19.7 (Build ...) - Loaded`.
 
 **How do I clear the cache for localhost?**
 Browsers sometimes hold onto old files. To force a refresh:

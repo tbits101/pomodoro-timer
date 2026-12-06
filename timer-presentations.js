@@ -253,7 +253,7 @@
         const isHorizontal = displayPrefs.visualisation === 'horizontal';
         const chips = [];
 
-        if (info.startTime && !isHorizontal) {
+        if (info.startTime && !isHorizontal && !(viewModel.mode === 'deadline' && !viewModel.startedAt)) {
             const val = viewModel.startedAt
                 ? helpers.formatClockTime(viewModel.startedAt, timeFormat)
                 : '--:--';

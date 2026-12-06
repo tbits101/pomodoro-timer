@@ -1,2 +1,2 @@
-const APP_VERSION = "1.19.6";
-const BUILD_TIME = "2026-12-06 08:43";
+const APP_VERSION = "1.19.7";
+const BUILD_TIME = "2026-12-06 13:22";

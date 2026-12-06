@@ -57,5 +57,12 @@ test.describe('Utility Mode Tests', () => {
 
         await page.click('#start-btn', { force: true });
         await expect(page.locator('#time-display')).toContainText('d');
+
+        // Deadline mode has no meaningful progress, so the ring and other
+        // visualisation graphics must stay hidden instead of covering the readout.
+        await expect(page.locator('.progress-ring')).toBeHidden();
+        await expect(page.locator('.viz-circular')).toBeHidden();
+        await expect(page.locator('[data-info-id="info-start-time"]')).toHaveCount(0);
+        await expect(page.locator('[data-info-id="info-end-time"]')).toBeVisible();
     });
 });
