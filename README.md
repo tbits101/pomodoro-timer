@@ -83,6 +83,9 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Inline Editing**: Click any task to edit its text.
 - **Auto-Advance**: Automatically switch to the next task upon completion.
 
+### Routines
+- **Reusable routines**: Create, customise and execute multi-step activity sequences.
+
 ### 🔔 Notifications
 - **Audio & Visual Alerts**: Plays sound and sends browser notifications when timers end.
 - **PWA Support**: Installable on Android/iOS/Desktop with offline support and automated update notifications.
