@@ -66,6 +66,8 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 ### 🎨 Design & UX
 - **Global Active Timers Dashboard (v1.19.5)**: New sidebar and mobile destination that aggregates every running and paused timer across all categories in one place. Cards show live remaining time, progress, status, optional start and finish times, and quick controls for pause, resume, reset, stop, add or subtract time, plus Open to jump straight back to the timer in its category. Includes running, paused and completed counts, a recently completed section, smart sorting (running first, closest to completion near the top), and a responsive layout with secondary actions tucked into an accessible menu on mobile.
 - **Accurate Pause Sync (v1.19.5)**: Pausing a Kitchen multi-timer or grill timer now stores the live remaining time immediately, so progress stays correct even when a timer is paused between loop ticks.
+- **Help & Guide (v1.19.6)**: A dedicated Guide tab in Settings explains every category, its modes, the Active Timers dashboard, timestamp-based accuracy and quick tips. Open it from the sidebar Help button or the "How timers work" link on the dashboard.
+- **Clear Main Timer Rule (v1.19.6)**: Starting a main timer while another one is running now asks for confirmation first, naming both timers and explaining that the current one will pause and keep its progress. The running timer banner and Active Timers dashboard also state the rule, while Kitchen multi-timers and grill timers remain independent.
 - **Contextual Activity Layout (v1.19.3+)**: Dedicated activity navigation (desktop sidebar & compact mobile/tablet top bar) that adapts the workspace per category (Focus, Health, Sport, Kitchen, Utility, Family) while moving History and Settings to secondary navigation.
 - **Non-Destructive Category Switching (v1.19.3+)**: Running timers keep ticking in the background when browsing other categories, surfaced via a live status banner with one-click Return/Pause, plus full state & category persistence across refreshes.
 - **Glassmorphism Design**: Modern UI with calm gradient backgrounds and accessible theme contrast.
@@ -120,11 +122,14 @@ Check out our **[Deployment Guide](DEPLOYMENT.md)** for easy instructions on how
 
 ## FAQ & Troubleshooting
 
+**Can Focus and Sport run at the same time?**
+No. Focus, Health, Sport, Utility, Family and the Kitchen Cook Timer share one main timer. Starting another main timer shows a confirmation prompt, then pauses the running timer and keeps its progress so you can resume it later from Active Timers. Kitchen multi-timers and grill timers are independent and can run alongside the main timer.
+
 **How do I make sure I have the latest version?**
 I've added a version log to the console. 
 1. Open Developer Tools (F12 or Right Click -> Inspect).
 2. Go to the "Console" tab.
-3. Look for the message: `Pomodoro Timer v1.19.3 (Build ...) - Loaded`.
+3. Look for the message: `Pomodoro Timer v1.19.6 (Build ...) - Loaded`.
 
 **How do I clear the cache for localhost?**
 Browsers sometimes hold onto old files. To force a refresh:

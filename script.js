@@ -75,6 +75,8 @@ let currentView = 'category';
 let recentCompletions = [];
 let activeTimersIntervalId = null;
 let activeTimersLastSignature = '';
+let pendingTimerSwitchResolver = null;
+let pendingTimerSwitchFocus = null;
 
 function readStoredJson(key) {
     try {
@@ -346,6 +348,18 @@ const clearHistoryBtn = document.getElementById('clear-history-btn');
 const statsToday = document.getElementById('stats-today');
 const statsWeek = document.getElementById('stats-week');
 const statsTotal = document.getElementById('stats-total');
+
+// Help & Guide Elements
+const helpBtn = document.getElementById('help-btn');
+const dashboardGuideBtn = document.getElementById('dashboard-guide-btn');
+const guideOpenTimersBtn = document.getElementById('guide-open-timers-btn');
+
+// Timer Switch Confirmation Elements
+const timerSwitchModal = document.getElementById('timer-switch-modal');
+const timerSwitchMessage = document.getElementById('timer-switch-message');
+const timerSwitchConfirm = document.getElementById('timer-switch-confirm');
+const timerSwitchCancel = document.getElementById('timer-switch-cancel');
+const closeTimerSwitchX = document.getElementById('close-timer-switch-x');
 
 // Settings Elements
 const settingsBtn = document.getElementById('settings-btn');
@@ -1196,6 +1210,63 @@ function getActiveTimerByKey(key) {
     return model.active.find(timer => timer.key === key) || null;
 }
 
+function getMainTimerRunLabel(run) {
+    if (!run) return 'Timer';
+    const categoryLabel = CATEGORY_META[run.category]?.label || run.category;
+    const modeLabel = MODE_NAME_MAP[run.mode] || run.mode;
+    return categoryLabel === modeLabel ? categoryLabel : `${categoryLabel} (${modeLabel})`;
+}
+
+function getActiveTimerRunLabel(timer) {
+    if (!timer) return 'Timer';
+    return timer.categoryLabel === timer.modeLabel
+        ? timer.categoryLabel
+        : `${timer.categoryLabel} (${timer.modeLabel})`;
+}
+
+function resolveTimerSwitchConfirmation(confirmed) {
+    if (!timerSwitchModal || !timerSwitchModal.classList.contains('open')) return;
+
+    timerSwitchModal.classList.remove('open');
+    const focusTarget = pendingTimerSwitchFocus;
+    pendingTimerSwitchFocus = null;
+
+    if (pendingTimerSwitchResolver) {
+        const resolve = pendingTimerSwitchResolver;
+        pendingTimerSwitchResolver = null;
+        resolve(confirmed);
+    }
+
+    if (focusTarget && document.contains(focusTarget) && focusTarget.offsetParent !== null) {
+        focusTarget.focus({ preventScroll: true });
+    } else if (currentView !== 'timers' && startBtn) {
+        startBtn.focus({ preventScroll: true });
+    }
+}
+
+function requestTimerSwitchConfirmation(runningLabel, targetLabel) {
+    if (!timerSwitchModal || !timerSwitchMessage || !timerSwitchConfirm) {
+        return Promise.resolve(true);
+    }
+
+    if (pendingTimerSwitchResolver) {
+        resolveTimerSwitchConfirmation(false);
+    }
+
+    pendingTimerSwitchFocus = document.activeElement;
+    timerSwitchMessage.textContent = `${runningLabel} is still running. Starting ${targetLabel} will pause it and keep its progress. You can resume it from Active Timers.`;
+    timerSwitchConfirm.textContent = `Start ${targetLabel}`;
+    timerSwitchModal.classList.add('open');
+
+    if (timerSwitchCancel) {
+        timerSwitchCancel.focus({ preventScroll: true });
+    }
+
+    return new Promise(resolve => {
+        pendingTimerSwitchResolver = resolve;
+    });
+}
+
 function syncMainTimerForegroundIfNeeded(timer) {
     if (currentCategory !== timer.category || currentMode !== timer.mode) return;
     applyCategoryState(timer.category, timer.mode);
@@ -1210,9 +1281,16 @@ function syncMainTimerForegroundIfNeeded(timer) {
     updateDisplay();
 }
 
-function resumeMainTimerFromDashboard(timer) {
+async function resumeMainTimerFromDashboard(timer) {
     if (activeRun && (activeRun.category !== timer.category || activeRun.mode !== timer.mode)) {
-        pauseActiveRun();
+        const confirmed = await requestTimerSwitchConfirmation(
+            getMainTimerRunLabel(activeRun),
+            getActiveTimerRunLabel(timer)
+        );
+        if (!confirmed) return;
+        if (activeRun && (activeRun.category !== timer.category || activeRun.mode !== timer.mode)) {
+            pauseActiveRun();
+        }
     }
     startBackgroundRun(timer.category, timer.mode);
     syncMainTimerForegroundIfNeeded(timer);
@@ -1359,12 +1437,12 @@ function adjustGrillTimerDuration(id, deltaSeconds) {
     updateCategoryRunningIndicators();
 }
 
-function toggleActiveTimer(timer) {
+async function toggleActiveTimer(timer) {
     if (timer.source === 'main') {
         if (timer.status === 'running') {
             pauseActiveRun();
         } else {
-            resumeMainTimerFromDashboard(timer);
+            await resumeMainTimerFromDashboard(timer);
         }
         return;
     }
@@ -1450,7 +1528,7 @@ function openActiveTimer(timer) {
     }
 }
 
-function handleActiveTimersAction(event) {
+async function handleActiveTimersAction(event) {
     const button = event.target.closest('[data-timer-action]');
     if (!button) return;
 
@@ -1463,7 +1541,7 @@ function handleActiveTimersAction(event) {
 
     switch (button.dataset.timerAction) {
         case 'toggle':
-            toggleActiveTimer(timer);
+            await toggleActiveTimer(timer);
             break;
         case 'reset':
             resetActiveTimer(timer);
@@ -2288,6 +2366,7 @@ function bindCentralTimerControls() {
         const tag = (event.target && event.target.tagName) || '';
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target.isContentEditable) return;
         if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (document.querySelector('.modal.open')) return;
 
         if (event.key === 'f' || event.key === 'F') {
             event.preventDefault();
@@ -3667,7 +3746,7 @@ function startTickerLoop() {
     }, 1000);
 }
 
-function startTimer() {
+async function startTimer() {
     if (isRunning && isViewingActiveRun()) {
         if (currentMode === 'flowtime') {
             stopFlowtime();
@@ -3677,12 +3756,22 @@ function startTimer() {
         return;
     }
 
-    requestNotificationPermission();
-
-    // If another category's timer is running, pause it cleanly while preserving its progress
+    // If another main timer is running, warn before pausing it and keeping its progress.
     if (activeRun && !isViewingActiveRun()) {
-        pauseActiveRun();
+        const runningLabel = getMainTimerRunLabel(activeRun);
+        const targetCategoryLabel = CATEGORY_META[currentCategory]?.label || currentCategory;
+        const targetModeLabel = MODE_NAME_MAP[currentMode] || currentMode;
+        const targetLabel = targetCategoryLabel === targetModeLabel
+            ? targetModeLabel
+            : `${targetCategoryLabel} (${targetModeLabel})`;
+        const confirmed = await requestTimerSwitchConfirmation(runningLabel, targetLabel);
+        if (!confirmed) return;
+        if (activeRun && !isViewingActiveRun()) {
+            pauseActiveRun();
+        }
     }
+
+    requestNotificationPermission();
 
     if (pauseStartTime) {
         const pausedDuration = Math.round((Date.now() - pauseStartTime) / 1000);
@@ -4297,6 +4386,44 @@ if (clearCompletedTimersBtn) {
         renderActiveTimersDashboard(true);
     });
 }
+
+// Help & Guide entry points
+if (helpBtn) {
+    helpBtn.addEventListener('click', () => openSettingsModal('guide'));
+}
+if (dashboardGuideBtn) {
+    dashboardGuideBtn.addEventListener('click', () => openSettingsModal('guide'));
+}
+if (guideOpenTimersBtn) {
+    guideOpenTimersBtn.addEventListener('click', () => {
+        settingsModal.classList.remove('open');
+        openActiveTimersDashboard();
+    });
+}
+
+// Timer switch confirmation
+if (timerSwitchConfirm) {
+    timerSwitchConfirm.addEventListener('click', () => resolveTimerSwitchConfirmation(true));
+}
+if (timerSwitchCancel) {
+    timerSwitchCancel.addEventListener('click', () => resolveTimerSwitchConfirmation(false));
+}
+if (closeTimerSwitchX) {
+    closeTimerSwitchX.addEventListener('click', () => resolveTimerSwitchConfirmation(false));
+}
+if (timerSwitchModal) {
+    timerSwitchModal.addEventListener('click', (event) => {
+        if (event.target === timerSwitchModal) {
+            resolveTimerSwitchConfirmation(false);
+        }
+    });
+}
+document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && timerSwitchModal && timerSwitchModal.classList.contains('open')) {
+        event.preventDefault();
+        resolveTimerSwitchConfirmation(false);
+    }
+});
 
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden && currentView === 'timers') {

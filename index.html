@@ -108,6 +108,14 @@
                     </svg>
                     <span>History</span>
                 </button>
+                <button id="help-btn" class="secondary-nav-btn" type="button">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9"></circle>
+                        <path d="M9.8 9a2.3 2.3 0 0 1 4.4.8c0 1.5-2.2 1.9-2.2 3.2"></path>
+                        <path d="M12 17h.01"></path>
+                    </svg>
+                    <span>Help &amp; Guide</span>
+                </button>
                 <button id="settings-btn" class="secondary-nav-btn" type="button" aria-label="Settings">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.1a2 2 0 0 1-1-1.72v-.51a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
@@ -147,6 +155,11 @@
                         <strong id="summary-completed-count">0</strong>
                         <span class="summary-label">completed</span>
                     </span>
+                </div>
+
+                <div class="timers-concurrency-note">
+                    <span class="timers-note-icon" aria-hidden="true">i</span>
+                    <p><strong>One main timer at a time.</strong> Focus, Health, Sport, Utility, Family and the Kitchen Cook Timer share one main timer. Starting another one pauses the current timer and keeps its progress. Kitchen multi-timers and grill timers can run alongside it. <button id="dashboard-guide-btn" class="link-btn" type="button">How timers work</button></p>
                 </div>
 
                 <div id="active-timers-list" class="active-timers-list"></div>
@@ -238,7 +251,10 @@
             <div id="active-timer-banner" class="active-timer-banner hidden" role="status" aria-live="polite">
                 <div class="banner-info">
                     <span class="banner-pulse" aria-hidden="true"></span>
-                    <span id="active-banner-text">Focus running · 25:00</span>
+                    <div class="banner-text-group">
+                        <span id="active-banner-text">Focus running · 25:00</span>
+                        <span class="banner-hint">Starting another main timer will pause this one and keep its progress.</span>
+                    </div>
                 </div>
                 <div class="banner-actions">
                     <button id="return-active-btn" class="btn-chip" type="button">Return</button>
@@ -660,6 +676,7 @@
                 <button class="settings-tab-btn" data-tab="appearance" role="tab" aria-selected="false" type="button">Timer Display</button>
                 <button class="settings-tab-btn" data-tab="time-info" role="tab" aria-selected="false" type="button">Time Info</button>
                 <button class="settings-tab-btn" data-tab="audio-goals" role="tab" aria-selected="false" type="button">Audio &amp; Goals</button>
+                <button class="settings-tab-btn" data-tab="guide" role="tab" aria-selected="false" type="button">Guide</button>
             </div>
 
             <div class="modal-body">
@@ -910,6 +927,105 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- Tab 5: Guide -->
+                <div class="settings-tab-panel hidden" data-tab-panel="guide">
+                    <div class="guide-hero">
+                        <span class="guide-eyebrow">Timer Guide</span>
+                        <h3>Every activity has its own place</h3>
+                        <p>Activities are grouped into six categories. Each category has its own modes, settings and timer state. The Active Timers dashboard brings every running and paused timer together.</p>
+                    </div>
+
+                    <div class="guide-callout">
+                        <span class="guide-callout-icon" aria-hidden="true">!</span>
+                        <div>
+                            <strong>Only one main timer runs at a time</strong>
+                            <p>Focus, Health, Sport, Utility, Family and the Kitchen Cook Timer share a single main timer. Starting a timer in another category warns you first, then pauses the running main timer and keeps its progress. You can resume it from Active Timers. Kitchen multi-timers and grill timers are independent and can run alongside the main timer.</p>
+                        </div>
+                    </div>
+
+                    <div class="guide-section-title">Categories</div>
+                    <div class="guide-category-grid">
+                        <article class="guide-category-card">
+                            <div class="guide-category-head">
+                                <span class="guide-category-dot focus" aria-hidden="true"></span>
+                                <h4>Focus</h4>
+                            </div>
+                            <p>Deep work sessions with automatic breaks, a task queue and session history.</p>
+                            <div class="guide-mode-chips">
+                                <span>Pomodoro</span><span>Flowtime</span><span>Short Break</span><span>Long Break</span>
+                            </div>
+                        </article>
+                        <article class="guide-category-card">
+                            <div class="guide-category-head">
+                                <span class="guide-category-dot health" aria-hidden="true"></span>
+                                <h4>Health</h4>
+                            </div>
+                            <p>Guided breathing, sensory grounding and quick recovery breaks.</p>
+                            <div class="guide-mode-chips">
+                                <span>Breathing</span><span>Grounding</span><span>Micro-Break</span>
+                            </div>
+                        </article>
+                        <article class="guide-category-card">
+                            <div class="guide-category-head">
+                                <span class="guide-category-dot sport" aria-hidden="true"></span>
+                                <h4>Sport</h4>
+                            </div>
+                            <p>Timed exercise blocks and open-ended activity tracking.</p>
+                            <div class="guide-mode-chips">
+                                <span>Interval</span><span>Stopwatch</span>
+                            </div>
+                        </article>
+                        <article class="guide-category-card">
+                            <div class="guide-category-head">
+                                <span class="guide-category-dot kitchen" aria-hidden="true"></span>
+                                <h4>Kitchen</h4>
+                            </div>
+                            <p>Cooking with several independent timers, grill presets or one cook timer.</p>
+                            <div class="guide-mode-chips">
+                                <span>Multi-Timer</span><span>Grill Master</span><span>Cook Timer</span>
+                            </div>
+                        </article>
+                        <article class="guide-category-card">
+                            <div class="guide-category-head">
+                                <span class="guide-category-dot utility" aria-hidden="true"></span>
+                                <h4>Utility</h4>
+                            </div>
+                            <p>General countdowns and absolute deadlines that survive reloads.</p>
+                            <div class="guide-mode-chips">
+                                <span>Countdown</span><span>Deadline</span>
+                            </div>
+                        </article>
+                        <article class="guide-category-card">
+                            <div class="guide-category-head">
+                                <span class="guide-category-dot family" aria-hidden="true"></span>
+                                <h4>Family</h4>
+                            </div>
+                            <p>Turn-based sharing with automatic advance and overtime tracking.</p>
+                            <div class="guide-mode-chips">
+                                <span>Sharing Turns</span>
+                            </div>
+                        </article>
+                    </div>
+
+                    <div class="guide-section-title">Active Timers dashboard</div>
+                    <div class="guide-block">
+                        <p>Open it from the sidebar on desktop or the clock icon on mobile. It shows every running and paused timer with pause, resume, reset, stop, add or subtract time, and Open. Running timers appear first, with the closest finish at the top. Completed timers move to Recently completed, and the summary counts running, paused and completed timers.</p>
+                        <button id="guide-open-timers-btn" class="btn-chip" type="button">Open Active Timers</button>
+                    </div>
+
+                    <div class="guide-section-title">Accuracy and persistence</div>
+                    <div class="guide-block">
+                        <p>Timers use timestamps instead of counting interval ticks. They stay accurate when you switch categories, open the dashboard, leave the tab in the background or refresh the page. Paused timers keep their remaining time, and running timers resume from the correct point after a reload.</p>
+                    </div>
+
+                    <div class="guide-section-title">Quick tips</div>
+                    <ul class="guide-tips">
+                        <li>The Return button in the running timer banner takes you back to that timer.</li>
+                        <li>Display settings control whether started and expected finish times appear on timer cards.</li>
+                        <li>Kitchen multi-timers and grill timers can be started, paused and adjusted independently.</li>
+                    </ul>
+                </div>
             </div>
 
             <div class="modal-footer" style="flex-direction: column; align-items: center; gap: 0.5rem;">
@@ -956,6 +1072,23 @@
 
             <ul id="history-list" class="history-list"></ul>
             <button id="clear-history-btn" class="btn secondary small" type="button">Clear History</button>
+        </div>
+    </div>
+
+    <!-- Timer Switch Confirmation Modal -->
+    <div id="timer-switch-modal" class="modal" role="alertdialog" aria-modal="true" aria-labelledby="timer-switch-title" aria-describedby="timer-switch-message">
+        <div class="modal-content glass-card confirm-modal">
+            <div class="modal-header">
+                <h2 id="timer-switch-title">Pause running timer?</h2>
+                <button id="close-timer-switch-x" class="icon-btn-small" type="button" aria-label="Close">✕</button>
+            </div>
+            <div class="modal-body">
+                <p id="timer-switch-message"></p>
+                <div class="confirm-actions">
+                    <button id="timer-switch-cancel" class="btn-chip subtle" type="button">Cancel</button>
+                    <button id="timer-switch-confirm" class="btn-chip" type="button">Start timer</button>
+                </div>
+            </div>
         </div>
     </div>
 
