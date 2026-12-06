@@ -18,14 +18,15 @@ test.describe('Help and timer concurrency guidance', () => {
         await freezeAnimations(page);
     });
 
-    test('opens the guide from the sidebar and explains categories and the single main timer rule', async ({ page }) => {
+    test('opens the guide from the sidebar and explains independent timers', async ({ page }) => {
         await page.click('#help-btn');
 
         await expect(page.locator('#settings-modal')).toHaveClass(/open/);
         await expect(page.locator('.settings-tab-btn[data-tab="guide"]')).toHaveClass(/active/);
         await expect(page.locator('[data-tab-panel="guide"]')).toBeVisible();
-        await expect(page.locator('[data-tab-panel="guide"]')).toContainText('Only one main timer runs at a time');
-        await expect(page.locator('[data-tab-panel="guide"]')).toContainText('Focus, Health, Sport, Utility, Family and the Kitchen Cook Timer');
+        await expect(page.locator('[data-tab-panel="guide"]')).toContainText('Run as many timers as you need');
+        await expect(page.locator('[data-tab-panel="guide"]')).toContainText('Each category can hold up to six independent timers');
+        await expect(page.locator('[data-tab-panel="guide"]')).toContainText('without affecting any other timer');
         await expect(page.locator('.guide-category-card')).toHaveCount(6);
 
         await page.click('#guide-open-timers-btn');
@@ -44,71 +45,54 @@ test.describe('Help and timer concurrency guidance', () => {
         await expect(page.locator('#active-timers-dashboard')).toBeVisible();
     });
 
-    test('warns before starting a second main timer pauses the first', async ({ page }) => {
+    test('keeps an earlier main timer running when a second category starts its own timer', async ({ page }) => {
         await page.click('#start-btn');
         await page.waitForTimeout(1100);
 
         await page.click('button[data-category="sport"]', { force: true });
         await expect(page.locator('#active-timer-banner')).toBeVisible();
-        await expect(page.locator('.banner-hint')).toContainText('Starting another main timer will pause this one');
+        await expect(page.locator('.banner-hint')).toContainText('Other timers keep running independently');
 
         await page.click('#start-btn');
-        await expect(page.locator('#timer-switch-modal')).toHaveClass(/open/);
-        await expect(page.locator('#timer-switch-message')).toContainText('Focus is still running');
-        await expect(page.locator('#timer-switch-message')).toContainText('Starting Sport (Interval) will pause it');
-        await expect(page.locator('#timer-switch-confirm')).toHaveText('Start Sport (Interval)');
-
-        await page.click('#timer-switch-cancel');
-        await expect(page.locator('#timer-switch-modal')).not.toHaveClass(/open/);
-        await expect(page.locator('#start-btn')).toHaveText('Start');
-
-        await page.click('button[data-category="focus"]', { force: true });
         await expect(page.locator('#start-btn')).toHaveText('Pause');
-        const focusTime = await page.locator('#time-display').innerText();
-        expect(focusTime).not.toBe('25:00');
-
-        await page.click('button[data-category="sport"]', { force: true });
-        await page.click('#start-btn');
-        await page.click('#timer-switch-confirm');
-        await expect(page.locator('#timer-switch-modal')).not.toHaveClass(/open/);
-        await expect(page.locator('#start-btn')).toHaveText('Pause');
+        await expect(page.locator('#timer-switch-modal')).toHaveCount(0);
 
         await page.click('#active-timers-btn');
-        const runningCards = page.locator('.active-timer-card.running');
-        const pausedCards = page.locator('.active-timer-card.paused');
-        await expect(runningCards).toContainText('Interval');
-        await expect(pausedCards).toContainText('Focus');
+        const mainCards = page.locator('.active-timer-card[data-source="main"]');
+        await expect(mainCards).toHaveCount(2);
+        await expect(page.locator('.active-timer-card.running', { hasText: 'Focus' })).toHaveCount(1);
+        await expect(page.locator('.active-timer-card.running', { hasText: 'Interval' })).toHaveCount(1);
+        await expect(page.locator('#summary-running-count')).toHaveText('2');
     });
 
-    test('shows the single main timer note on the dashboard', async ({ page }) => {
+    test('shows the independent timer note on the dashboard', async ({ page }) => {
         await page.click('#active-timers-btn');
         const note = page.locator('.timers-concurrency-note');
         await expect(note).toBeVisible();
-        await expect(note).toContainText('One main timer at a time');
-        await expect(note).toContainText('Kitchen multi-timers and grill timers can run alongside it');
+        await expect(note).toContainText('Every timer runs independently');
+        await expect(note).toContainText('Kitchen multi-timers and grill timers keep working alongside them');
     });
 
-    test('warns before resuming a different main timer from the dashboard', async ({ page }) => {
+    test('resumes a paused timer from the dashboard without pausing a running one', async ({ page }) => {
         await page.click('#start-btn');
         await page.waitForTimeout(1100);
+        await page.click('#start-btn');
+        await expect(page.locator('#start-btn')).toHaveText('Start');
 
         await page.click('button[data-category="health"]', { force: true });
         await page.click('#start-btn');
-        await page.click('#timer-switch-confirm');
         await expect(page.locator('#start-btn')).toHaveText('Pause');
 
         await page.click('#active-timers-btn');
         const pausedFocus = page.locator('.active-timer-card.paused', { hasText: 'Focus' });
         await expect(pausedFocus).toBeVisible();
+
         await pausedFocus.locator('[data-timer-action="toggle"]').click();
 
-        await expect(page.locator('#timer-switch-modal')).toHaveClass(/open/);
-        await expect(page.locator('#timer-switch-message')).toContainText('Health');
-        await expect(page.locator('#timer-switch-confirm')).toContainText('Focus');
-
-        await page.keyboard.press('Escape');
-        await expect(page.locator('#timer-switch-modal')).not.toHaveClass(/open/);
-        await expect(page.locator('.active-timer-card.running')).toContainText('Health');
-        await expect(page.locator('.active-timer-card.paused', { hasText: 'Focus' })).toBeVisible();
+        await expect(page.locator('#timer-switch-modal')).toHaveCount(0);
+        await expect(page.locator('.active-timer-card.running', { hasText: 'Focus' })).toHaveCount(1);
+        await expect(page.locator('.active-timer-card.running', { hasText: 'Breathing' })).toHaveCount(1);
+        await expect(page.locator('#summary-running-count')).toHaveText('2');
+        await expect(page.locator('#summary-paused-count')).toHaveText('0');
     });
 });

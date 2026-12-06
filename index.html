@@ -159,7 +159,7 @@
 
                 <div class="timers-concurrency-note">
                     <span class="timers-note-icon" aria-hidden="true">i</span>
-                    <p><strong>One main timer at a time.</strong> Focus, Health, Sport, Utility, Family and the Kitchen Cook Timer share one main timer. Starting another one pauses the current timer and keeps its progress. Kitchen multi-timers and grill timers can run alongside it. <button id="dashboard-guide-btn" class="link-btn" type="button">How timers work</button></p>
+                    <p><strong>Every timer runs independently.</strong> Add as many timers as you need in each category, including several Focus or Sport timers at once. Kitchen multi-timers and grill timers keep working alongside them. <button id="dashboard-guide-btn" class="link-btn" type="button">How timers work</button></p>
                 </div>
 
                 <div id="active-timers-list" class="active-timers-list"></div>
@@ -239,6 +239,15 @@
                 </div>
             </header>
 
+            <!-- Category Timer Tabs -->
+            <div id="category-timer-tabs" class="category-timer-tabs" aria-label="Timers in this category">
+                <div id="category-timer-tab-list" class="category-timer-tab-list" role="tablist" aria-label="Timers in this category"></div>
+                <button id="add-category-timer-btn" class="category-timer-add" type="button" aria-label="Add another timer to this category" title="Add another timer">
+                    <span aria-hidden="true">+</span>
+                    <span class="category-timer-add-label">Timer</span>
+                </button>
+            </div>
+
             <!-- Fullscreen Top Bar (only visible in Fullscreen Focus Mode) -->
             <div id="fullscreen-topbar" class="fullscreen-topbar hidden">
                 <span id="fullscreen-activity-label" class="fullscreen-activity-label">Focus</span>
@@ -253,7 +262,7 @@
                     <span class="banner-pulse" aria-hidden="true"></span>
                     <div class="banner-text-group">
                         <span id="active-banner-text">Focus running · 25:00</span>
-                        <span class="banner-hint">Starting another main timer will pause this one and keep its progress.</span>
+                        <span class="banner-hint">Other timers keep running independently.</span>
                     </div>
                 </div>
                 <div class="banner-actions">
@@ -939,8 +948,8 @@
                     <div class="guide-callout">
                         <span class="guide-callout-icon" aria-hidden="true">!</span>
                         <div>
-                            <strong>Only one main timer runs at a time</strong>
-                            <p>Focus, Health, Sport, Utility, Family and the Kitchen Cook Timer share a single main timer. Starting a timer in another category warns you first, then pauses the running main timer and keeps its progress. You can resume it from Active Timers. Kitchen multi-timers and grill timers are independent and can run alongside the main timer.</p>
+                            <strong>Run as many timers as you need</strong>
+                            <p>Each category can hold up to six independent timers. Add one with the + Timer button above the timer stage, rename it by double-clicking its tab, and start it without affecting any other timer. Focus, Health, Sport, Utility, Family and Kitchen Cook timers all run at the same time. Kitchen multi-timers and grill timers are independent too.</p>
                         </div>
                     </div>
 
@@ -1072,23 +1081,6 @@
 
             <ul id="history-list" class="history-list"></ul>
             <button id="clear-history-btn" class="btn secondary small" type="button">Clear History</button>
-        </div>
-    </div>
-
-    <!-- Timer Switch Confirmation Modal -->
-    <div id="timer-switch-modal" class="modal" role="alertdialog" aria-modal="true" aria-labelledby="timer-switch-title" aria-describedby="timer-switch-message">
-        <div class="modal-content glass-card confirm-modal">
-            <div class="modal-header">
-                <h2 id="timer-switch-title">Pause running timer?</h2>
-                <button id="close-timer-switch-x" class="icon-btn-small" type="button" aria-label="Close">✕</button>
-            </div>
-            <div class="modal-body">
-                <p id="timer-switch-message"></p>
-                <div class="confirm-actions">
-                    <button id="timer-switch-cancel" class="btn-chip subtle" type="button">Cancel</button>
-                    <button id="timer-switch-confirm" class="btn-chip" type="button">Start timer</button>
-                </div>
-            </div>
         </div>
     </div>
 

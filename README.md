@@ -8,6 +8,7 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 
 ### 🎯 Focus & Productivity
 - **Pomodoro Timer**: Standard 25-minute focus sessions with customizable breaks.
+- **Multiple Timers per Category (v1.20.0)**: Every category holds up to six independent timers, each with its own name, mode, progress and controls. Add one with the + Timer button above the timer stage, switch between them with the timer tabs, double-click a tab to rename it, and remove it from the tab. Timers keep running across category switches, page reloads and background tabs.
 - **Flowtime Mode**: Work until your focus dips naturally; take proportional breaks.
 - **Customizable Modes**: Switch between Focus, Short Break (5m), and Long Break (15m).
 - **Session Flow**: Automatic transitions between Work, Short Break, and Long Break with **Granular Auto-Start Options** (v1.12+).
@@ -68,7 +69,7 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Global Active Timers Dashboard (v1.19.5)**: New sidebar and mobile destination that aggregates every running and paused timer across all categories in one place. Cards show live remaining time, progress, status, optional start and finish times, and quick controls for pause, resume, reset, stop, add or subtract time, plus Open to jump straight back to the timer in its category. Includes running, paused and completed counts, a recently completed section, smart sorting (running first, closest to completion near the top), and a responsive layout with secondary actions tucked into an accessible menu on mobile.
 - **Accurate Pause Sync (v1.19.5)**: Pausing a Kitchen multi-timer or grill timer now stores the live remaining time immediately, so progress stays correct even when a timer is paused between loop ticks.
 - **Help & Guide (v1.19.6)**: A dedicated Guide tab in Settings explains every category, its modes, the Active Timers dashboard, timestamp-based accuracy and quick tips. Open it from the sidebar Help button or the "How timers work" link on the dashboard.
-- **Clear Main Timer Rule (v1.19.6)**: Starting a main timer while another one is running now asks for confirmation first, naming both timers and explaining that the current one will pause and keep its progress. The running timer banner and Active Timers dashboard also state the rule, while Kitchen multi-timers and grill timers remain independent.
+- **Independent Timers (v1.20.0)**: Main timers no longer pause each other. Starting a timer in another category, or another timer in the same category, leaves every other timer running. The running timer banner names the closest background timer and reports how many other timers are running, while Active Timers aggregates all of them.
 - **Contextual Activity Layout (v1.19.3+)**: Dedicated activity navigation (desktop sidebar & compact mobile/tablet top bar) that adapts the workspace per category (Focus, Health, Sport, Kitchen, Utility, Family) while moving History and Settings to secondary navigation.
 - **Non-Destructive Category Switching (v1.19.3+)**: Running timers keep ticking in the background when browsing other categories, surfaced via a live status banner with one-click Return/Pause, plus full state & category persistence across refreshes.
 - **Glassmorphism Design**: Modern UI with calm gradient backgrounds and accessible theme contrast.
@@ -124,13 +125,13 @@ Check out our **[Deployment Guide](DEPLOYMENT.md)** for easy instructions on how
 ## FAQ & Troubleshooting
 
 **Can Focus and Sport run at the same time?**
-No. Focus, Health, Sport, Utility, Family and the Kitchen Cook Timer share one main timer. Starting another main timer shows a confirmation prompt, then pauses the running timer and keeps its progress so you can resume it later from Active Timers. Kitchen multi-timers and grill timers are independent and can run alongside the main timer.
+Yes. Every category supports up to six independent timers, and different categories can all run timers at the same time. Starting or resuming a timer never pauses another one. Use the timer tabs above the timer stage to switch between timers in the same category, then open Active Timers to see everything that is running or paused. Kitchen multi-timers and grill timers remain independent as well.
 
 **How do I make sure I have the latest version?**
 I've added a version log to the console. 
 1. Open Developer Tools (F12 or Right Click -> Inspect).
 2. Go to the "Console" tab.
-3. Look for the message: `Pomodoro Timer v1.19.7 (Build ...) - Loaded`.
+3. Look for the message: `Pomodoro Timer v1.20.0 (Build ...) - Loaded`.
 
 **How do I clear the cache for localhost?**
 Browsers sometimes hold onto old files. To force a refresh:
@@ -223,6 +224,7 @@ We have a comprehensive plan to evolve this tool into a productivity powerhouse.
     - [x] **Stopwatch**: Count-up timer for open-ended activities (v1.15+).
     - [x] **Grill Master**: Multi-timer grill dashboard with food presets and custom timers (v1.19.2).
     - [x] **Multi-Timer Dashboard**: Run multiple independent timers simultaneously. Now supports **Inline Editing** (click time to change) and distinct visual styles (v1.16+).
+    - [x] **Multiple Timers per Category**: Keep up to six named timers in each category and aggregate them in Active Timers (v1.20+).
     - [x] **Deadline Timer**: Track time remaining until a specific deadline.
     - [x] **Sharing Turns (Children)**: Turn-based timer for items, featuring name display, overtime counting, and configurable auto-transition (v1.16+).
 - **15. Distraction Management**

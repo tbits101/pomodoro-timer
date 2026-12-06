@@ -75,8 +75,6 @@ let currentView = 'category';
 let recentCompletions = [];
 let activeTimersIntervalId = null;
 let activeTimersLastSignature = '';
-let pendingTimerSwitchResolver = null;
-let pendingTimerSwitchFocus = null;
 
 function readStoredJson(key) {
     try {
@@ -99,7 +97,8 @@ function writeStoredJson(key, value) {
 // { category, mode, expectedEndTime, expectedStartTime, breathPhaseStartTime }
 let activeRun = null;
 
-// Per-category state snapshots so switching categories preserves timer progress
+// Per-category state snapshots so switching categories preserves timer progress.
+// The state object below always mirrors the currently selected timer instance.
 const categoryStates = {
     focus: { lastMode: 'focus', timeLeft: 25 * 60, currentSessionDuration: 25 * 60, elapsedFlowtime: 0, sessionInterruptions: 0, sessionPausedTime: 0, pauseStartTime: null, sessionStartedAt: null },
     health: { lastMode: 'breath', timeLeft: 60, currentSessionDuration: 60, breathSession: 'micro', breathPhaseIndex: 0, breathTimeInPhase: 0, groundingStepIndex: -1, sessionStartedAt: null },
@@ -108,6 +107,237 @@ const categoryStates = {
     utility: { lastMode: 'countdown', timeLeft: 10 * 60, currentSessionDuration: 10 * 60, countdownPresetMins: 10, sessionStartedAt: null },
     family: { lastMode: 'turns', timeLeft: 10 * 60, currentSessionDuration: 10 * 60, isOvertime: false, sessionStartedAt: null }
 };
+
+// Multiple independent timer instances per category.
+// { id, name, category, state, run }
+// `run` is null when idle/paused, otherwise a timestamp-based run record.
+let categoryTimers = {};
+let activeTimerIds = {};
+let categoryLastMode = {
+    focus: 'focus',
+    health: 'breath',
+    sport: 'interval',
+    kitchen: 'multi',
+    utility: 'countdown',
+    family: 'turns'
+};
+let currentTimerId = null;
+let bannerTimerId = null;
+const MAX_TIMERS_PER_CATEGORY = 6;
+const BOARD_MODES = new Set(['multi', 'grill']);
+
+function getDefaultTurnsConfig() {
+    return {
+        names: [],
+        autoAdvance: false,
+        autoStart: false,
+        duration: turnDuration
+    };
+}
+
+function createDefaultTimerState(category, lastMode = null) {
+    const seeded = { ...(categoryStates[category] || {}) };
+    const mode = lastMode || seeded.lastMode || 'focus';
+    return {
+        ...seeded,
+        lastMode: mode,
+        breathSession: seeded.breathSession || 'micro',
+        breathPhaseIndex: seeded.breathPhaseIndex || 0,
+        breathTimeInPhase: seeded.breathTimeInPhase || 0,
+        groundingStepIndex: seeded.groundingStepIndex ?? -1,
+        intervalWorkTime: seeded.intervalWorkTime || intervalWorkTime,
+        intervalRestTime: seeded.intervalRestTime || intervalRestTime,
+        totalIntervalCycles: seeded.totalIntervalCycles || totalIntervalCycles,
+        currentCycle: seeded.currentCycle || 1,
+        isIntervalRest: Boolean(seeded.isIntervalRest),
+        countdownPresetMins: seeded.countdownPresetMins || countdownPresetMins,
+        deadlineTarget: seeded.deadlineTarget ?? null,
+        isOvertime: Boolean(seeded.isOvertime),
+        currentTurnIndex: seeded.currentTurnIndex || 0,
+        turnDuration: seeded.turnDuration || turnDuration,
+        cookingName: seeded.cookingName || '',
+        cookingDurationMins: seeded.cookingDurationMins || cookingDurationMins,
+        taskTitle: seeded.taskTitle || ''
+    };
+}
+
+function defaultTimerName(category, mode) {
+    if (category === 'focus' && mode === 'focus') return 'Focus';
+    if (category === 'health' && mode === 'breath') return 'Breathing';
+    if (category === 'sport' && mode === 'interval') return 'Interval';
+    if (category === 'utility' && mode === 'countdown') return 'Countdown';
+    if (category === 'family') return 'Sharing Turns';
+    if (category === 'kitchen') return 'Cook Timer';
+    return MODE_NAME_MAP[mode] || CATEGORY_META[category]?.label || 'Timer';
+}
+
+function initializeCategoryTimers() {
+    Object.keys(CATEGORY_META).forEach(category => {
+        if (Array.isArray(categoryTimers[category]) && categoryTimers[category].length > 0) return;
+        const seeded = categoryStates[category] || {};
+        let mode = seeded.lastMode || 'focus';
+        if (category === 'kitchen' && BOARD_MODES.has(mode)) mode = 'cooking';
+        const state = createDefaultTimerState(category, mode);
+        if (category === 'kitchen') {
+            state.timeLeft = cookingDurationMins * 60;
+            state.currentSessionDuration = cookingDurationMins * 60;
+            state.cookingName = cookingName;
+            state.cookingDurationMins = cookingDurationMins;
+        }
+        const timer = {
+            id: `timer-${category}-1`,
+            name: defaultTimerName(category, mode),
+            category,
+            state,
+            run: null
+        };
+        categoryTimers[category] = [timer];
+        activeTimerIds[category] = timer.id;
+    });
+    if (!currentTimerId) currentTimerId = activeTimerIds.focus || null;
+}
+
+function getAllTimers() {
+    return Object.keys(categoryTimers).flatMap(category => categoryTimers[category] || []);
+}
+
+function getTimerById(id) {
+    if (!id) return null;
+    return getAllTimers().find(timer => timer.id === id) || null;
+}
+
+function getSelectedTimer() {
+    const timers = categoryTimers[currentCategory] || [];
+    return timers.find(timer => timer.id === activeTimerIds[currentCategory])
+        || timers.find(timer => timer.id === currentTimerId)
+        || timers[0]
+        || null;
+}
+
+function isBoardMode(mode) {
+    return BOARD_MODES.has(mode);
+}
+
+function createTimerId(category) {
+    return `timer-${category}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)}`;
+}
+
+function uniqueTimerName(baseName, excludeId = null) {
+    const existing = new Set(
+        getAllTimers()
+            .filter(timer => timer.id !== excludeId)
+            .map(timer => timer.name)
+    );
+    if (!existing.has(baseName)) return baseName;
+    let index = 2;
+    while (existing.has(`${baseName} ${index}`)) index++;
+    return `${baseName} ${index}`;
+}
+
+function getTimerMode(timer) {
+    return timer?.state?.lastMode || 'focus';
+}
+
+function getTimerDisplaySeconds(timer, now = Date.now()) {
+    if (!timer) return 0;
+    const state = timer.state || {};
+    const mode = getTimerMode(timer);
+    if (timer.run) {
+        if (mode === 'flowtime') {
+            return Math.max(0, Math.floor((now - timer.run.expectedStartTime) / 1000));
+        }
+        if (mode === 'stopwatch') {
+            return Math.max(0, Math.floor((now - timer.run.expectedStartTime) / 1000));
+        }
+        if (mode === 'deadline') {
+            return state.deadlineTarget ? Math.max(0, Math.floor((state.deadlineTarget - now) / 1000)) : 0;
+        }
+        if (mode === 'turns' && state.isOvertime) {
+            return Math.max(0, Math.floor((now - timer.run.expectedStartTime) / 1000));
+        }
+        return Math.max(0, Math.ceil((timer.run.expectedEndTime - now) / 1000));
+    }
+    if (mode === 'flowtime') return Math.max(0, state.elapsedFlowtime || 0);
+    if (mode === 'deadline') {
+        return state.deadlineTarget ? Math.max(0, Math.floor((state.deadlineTarget - now) / 1000)) : 0;
+    }
+    return Math.max(0, state.timeLeft || 0);
+}
+
+function getTimerDefaultDuration(timer, mode = getTimerMode(timer)) {
+    const state = timer?.state || {};
+    if (mode === 'focus') return modes.focus * 60;
+    if (mode === 'short') return modes.short * 60;
+    if (mode === 'long') return modes.long * 60;
+    if (mode === 'flowtime' || mode === 'stopwatch' || mode === 'deadline') return 0;
+    if (mode === 'breath') {
+        const session = BREATH_SESSIONS[state.breathSession || currentBreathSession];
+        return (session?.duration || 1) * 60;
+    }
+    if (mode === 'grounding') return 5 * 60;
+    if (mode === 'microbreak') return 60;
+    if (mode === 'interval') return state.intervalWorkTime || intervalWorkTime;
+    if (mode === 'countdown') return (state.countdownPresetMins || countdownPresetMins) * 60;
+    if (mode === 'cooking') return (state.cookingDurationMins || cookingDurationMins) * 60;
+    if (mode === 'turns') return (state.turnDuration || turnDuration) * 60;
+    return 0;
+}
+
+function isTimerSelected(timer) {
+    return Boolean(timer && timer.category === currentCategory && timer.id === activeTimerIds[currentCategory]);
+}
+
+function getAllRunningTimers() {
+    return getAllTimers().filter(timer => Boolean(timer.run));
+}
+
+function anyMainTimerRunning() {
+    return getAllRunningTimers().length > 0;
+}
+
+function timerHasProgress(timer, now = Date.now()) {
+    if (!timer || timer.run) return false;
+    const state = timer.state || {};
+    const mode = getTimerMode(timer);
+
+    if (mode === 'deadline') {
+        return Boolean(state.deadlineTarget && state.deadlineTarget > now && (state.timeLeft || 0) > 0);
+    }
+
+    const totalSeconds = Math.max(0, state.currentSessionDuration || 0);
+    const timeValue = mode === 'flowtime'
+        ? Math.max(0, state.elapsedFlowtime || 0)
+        : Math.max(0, state.timeLeft || 0);
+
+    if (mode === 'turns' && state.isOvertime) return true;
+    if (mode === 'flowtime' || mode === 'stopwatch') return timeValue > 0;
+    if (!state.sessionStartedAt && timeValue >= totalSeconds) return false;
+    if (totalSeconds > 0) return timeValue < totalSeconds;
+    return timeValue > 0;
+}
+
+function getTimerActivityStatus(timer, now = Date.now()) {
+    if (!timer) return null;
+    if (timer.run) return 'running';
+    return timerHasProgress(timer, now) ? 'paused' : null;
+}
+
+function getTimerDisplayName(timer) {
+    if (!timer) return 'Timer';
+    const state = timer.state || {};
+    const mode = getTimerMode(timer);
+    if (mode === 'cooking') return state.cookingName || timer.name;
+    if (mode === 'focus') return state.taskTitle || timer.name;
+    if (mode === 'turns' && Array.isArray(turnsNames) && turnsNames.length > 0) {
+        return turnsNames[state.currentTurnIndex || 0] || timer.name;
+    }
+    if (mode === 'interval' && state.isIntervalRest) return `${timer.name} · Rest`;
+    return timer.name || MODE_NAME_MAP[mode] || 'Timer';
+}
+
+function getTimerCompletionName(timer) {
+    return getTimerDisplayName(timer);
+}
 
 const DEFAULT_GOALS = {
     daily: 4,
@@ -249,6 +479,9 @@ const categoryBadge = document.getElementById('category-badge');
 const categorySubtitle = document.getElementById('category-subtitle');
 const timerContainer = document.querySelector('.timer-container');
 const mainControls = document.querySelector('.controls');
+const categoryTimerTabs = document.getElementById('category-timer-tabs');
+const categoryTimerTabList = document.getElementById('category-timer-tab-list');
+const addCategoryTimerBtn = document.getElementById('add-category-timer-btn');
 
 // Central Timer Visualisation & Time Information Elements
 const timerVisualShell = document.getElementById('timer-visual-shell');
@@ -353,13 +586,6 @@ const statsTotal = document.getElementById('stats-total');
 const helpBtn = document.getElementById('help-btn');
 const dashboardGuideBtn = document.getElementById('dashboard-guide-btn');
 const guideOpenTimersBtn = document.getElementById('guide-open-timers-btn');
-
-// Timer Switch Confirmation Elements
-const timerSwitchModal = document.getElementById('timer-switch-modal');
-const timerSwitchMessage = document.getElementById('timer-switch-message');
-const timerSwitchConfirm = document.getElementById('timer-switch-confirm');
-const timerSwitchCancel = document.getElementById('timer-switch-cancel');
-const closeTimerSwitchX = document.getElementById('close-timer-switch-x');
 
 // Settings Elements
 const settingsBtn = document.getElementById('settings-btn');
@@ -491,7 +717,9 @@ function getDefaultDurationForMode(mode) {
 
 function snapshotCurrentCategoryState() {
     const state = categoryStates[currentCategory] || {};
-    state.lastMode = currentMode;
+    if (!isBoardMode(currentMode)) {
+        state.lastMode = currentMode;
+    }
     state.timeLeft = timeLeft;
     state.currentSessionDuration = currentSessionDuration;
     state.elapsedFlowtime = elapsedFlowtime;
@@ -515,7 +743,31 @@ function snapshotCurrentCategoryState() {
         state.isOvertime = isOvertime;
     }
 
+    // Per-timer settings that used to be category-level globals.
+    state.intervalWorkTime = intervalWorkTime;
+    state.intervalRestTime = intervalRestTime;
+    state.totalIntervalCycles = totalIntervalCycles;
+    state.deadlineTarget = deadlineTarget;
+    state.currentTurnIndex = currentTurnIndex;
+    state.turnDuration = turnDuration;
+    state.cookingName = cookingName;
+    state.cookingDurationMins = cookingDurationMins;
+    if (currentTaskText) {
+        state.taskTitle = currentTaskText.textContent.trim();
+    }
+
     categoryStates[currentCategory] = state;
+
+    const timer = getSelectedTimer();
+    if (timer) {
+        timer.state = state;
+        if (activeRun && activeRun.timerId === timer.id) {
+            timer.run = activeRun;
+        } else if (activeRun && !activeRun.timerId && activeRun.category === currentCategory) {
+            timer.run = activeRun;
+        }
+        if (!timer.category) timer.category = currentCategory;
+    }
 }
 
 function applyCategoryState(category, mode) {
@@ -542,6 +794,43 @@ function applyCategoryState(category, mode) {
     } else if (category === 'family') {
         isOvertime = state.isOvertime ?? false;
     }
+
+    // Per-timer settings that used to be category-level globals.
+    intervalWorkTime = state.intervalWorkTime ?? intervalWorkTime;
+    intervalRestTime = state.intervalRestTime ?? intervalRestTime;
+    totalIntervalCycles = state.totalIntervalCycles ?? totalIntervalCycles;
+    deadlineTarget = state.deadlineTarget ?? null;
+    currentTurnIndex = state.currentTurnIndex ?? 0;
+    cookingName = state.cookingName ?? cookingName;
+    cookingDurationMins = state.cookingDurationMins ?? cookingDurationMins;
+    turnDuration = state.turnDuration ?? turnDuration;
+    syncTimerSettingsControls();
+}
+
+function syncTimerSettingsControls() {
+    if (intervalWorkInput) intervalWorkInput.value = intervalWorkTime;
+    if (intervalRestInput) intervalRestInput.value = intervalRestTime;
+    if (intervalCyclesInput) intervalCyclesInput.value = totalIntervalCycles;
+    if (turnDurationInput) turnDurationInput.value = turnDuration;
+    if (cookingNameInput) cookingNameInput.value = cookingName;
+
+    if (deadlineInput) {
+        if (deadlineTarget && deadlineTarget > Date.now()) {
+            const date = new Date(deadlineTarget);
+            deadlineInput.value = new Date(date.getTime() - (date.getTimezoneOffset() * 60000))
+                .toISOString()
+                .slice(0, 16);
+        } else {
+            deadlineInput.value = '';
+        }
+    }
+
+    countdownPresetChips.forEach(chip => {
+        chip.classList.toggle('active', parseInt(chip.dataset.countdownMins, 10) === countdownPresetMins);
+    });
+    breathSessionBtns.forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.session === currentBreathSession);
+    });
 }
 
 function saveTimerSessionState() {
@@ -549,41 +838,159 @@ function saveTimerSessionState() {
     try {
         localStorage.setItem('pomodoroActiveCategory', currentCategory);
         localStorage.setItem('pomodoroTimerSession', JSON.stringify({
-            activeRun,
-            categoryStates
+            version: 2,
+            timers: categoryTimers,
+            activeTimerIds,
+            categoryLastMode
         }));
     } catch (e) {
         console.log('Storage save error', e);
     }
 }
 
+function sanitizeRestoredTimer(timer, category, now = Date.now()) {
+    if (!timer || !timer.id) return null;
+    const state = {
+        ...createDefaultTimerState(category),
+        ...(timer.state || {})
+    };
+    if (!MODE_TO_CATEGORY[state.lastMode] || MODE_TO_CATEGORY[state.lastMode] !== category || isBoardMode(state.lastMode)) {
+        let fallbackMode = categoryLastMode[category];
+        if (!MODE_TO_CATEGORY[fallbackMode] || MODE_TO_CATEGORY[fallbackMode] !== category || isBoardMode(fallbackMode)) {
+            fallbackMode = category === 'kitchen' ? 'cooking' : createDefaultTimerState(category).lastMode;
+        }
+        state.lastMode = fallbackMode;
+    }
+    const restored = {
+        id: timer.id,
+        name: timer.name || defaultTimerName(category, state.lastMode),
+        category,
+        state,
+        run: timer.run || null
+    };
+
+    const run = restored.run;
+    if (!run) return restored;
+
+    const mode = run.mode || state.lastMode;
+    if (!MODE_TO_CATEGORY[mode] || MODE_TO_CATEGORY[mode] !== category || isBoardMode(mode)) {
+        restored.run = null;
+        return restored;
+    }
+    run.timerId = restored.id;
+    run.category = category;
+    state.lastMode = mode;
+    if (mode === 'flowtime' || mode === 'stopwatch') {
+        run.expectedEndTime = null;
+        state.elapsedFlowtime = Math.max(0, Math.floor((now - run.expectedStartTime) / 1000));
+        if (mode === 'stopwatch') state.timeLeft = state.elapsedFlowtime;
+    } else if (mode === 'deadline') {
+        run.expectedStartTime = null;
+        run.expectedEndTime = null;
+        state.timeLeft = state.deadlineTarget
+            ? Math.max(0, Math.floor((state.deadlineTarget - now) / 1000))
+            : 0;
+    } else if (mode === 'turns' && state.isOvertime) {
+        run.expectedEndTime = null;
+        state.timeLeft = Math.max(0, Math.floor((now - run.expectedStartTime) / 1000));
+    } else if (run.expectedEndTime && run.expectedEndTime > now) {
+        state.timeLeft = Math.max(0, Math.ceil((run.expectedEndTime - now) / 1000));
+    } else {
+        // A finite countdown expired while the page was closed.
+        restored.run = null;
+        state.timeLeft = getTimerDefaultDuration(restored, mode);
+        state.currentSessionDuration = state.timeLeft;
+        state.sessionStartedAt = null;
+    }
+    return restored;
+}
+
 function restoreTimerSessionState() {
     try {
         const saved = localStorage.getItem('pomodoroTimerSession');
-        if (saved) {
-            const parsed = JSON.parse(saved);
-            if (parsed.categoryStates) {
-                Object.keys(parsed.categoryStates).forEach(cat => {
-                    categoryStates[cat] = { ...categoryStates[cat], ...parsed.categoryStates[cat] };
+        if (!saved) return;
+        const parsed = JSON.parse(saved);
+        const now = Date.now();
+
+        if (parsed && parsed.timers && typeof parsed.timers === 'object') {
+            Object.keys(CATEGORY_META).forEach(category => {
+                const timers = Array.isArray(parsed.timers[category]) ? parsed.timers[category] : [];
+                const sanitized = timers
+                    .map(timer => sanitizeRestoredTimer(timer, category, now))
+                    .filter(Boolean);
+                if (sanitized.length > 0) {
+                    categoryTimers[category] = sanitized;
+                }
+            });
+            if (parsed.activeTimerIds && typeof parsed.activeTimerIds === 'object') {
+                activeTimerIds = { ...activeTimerIds, ...parsed.activeTimerIds };
+            }
+            if (parsed.categoryLastMode && typeof parsed.categoryLastMode === 'object') {
+                Object.keys(CATEGORY_META).forEach(category => {
+                    const mode = parsed.categoryLastMode[category];
+                    if (mode && MODE_TO_CATEGORY[mode] === category) {
+                        categoryLastMode[category] = mode;
+                    }
                 });
             }
-            if (parsed.activeRun) {
-                const now = Date.now();
-                const run = parsed.activeRun;
-                if (run.mode === 'flowtime' || run.mode === 'stopwatch' || run.mode === 'deadline') {
-                    activeRun = run;
-                } else if (run.mode === 'turns') {
-                    activeRun = run;
-                } else if (run.expectedEndTime && run.expectedEndTime > now) {
-                    activeRun = run;
-                    const remaining = Math.ceil((run.expectedEndTime - now) / 1000);
-                    categoryStates[run.category].timeLeft = remaining;
-                }
-                if (activeRun && run.startedAt) {
-                    categoryStates[run.category].sessionStartedAt = run.startedAt;
+        } else if (parsed) {
+            // Migrate the v1 single-run, per-category snapshot format.
+            categoryTimers = {};
+            Object.keys(CATEGORY_META).forEach(category => {
+                const seeded = parsed.categoryStates?.[category];
+                let mode = seeded?.lastMode || createDefaultTimerState(category).lastMode;
+                if (isBoardMode(mode)) mode = category === 'kitchen' ? 'cooking' : createDefaultTimerState(category).lastMode;
+                const state = { ...createDefaultTimerState(category), ...(seeded || {}), lastMode: mode };
+                const timer = {
+                    id: `timer-${category}-1`,
+                    name: defaultTimerName(category, mode),
+                    category,
+                    state,
+                    run: null
+                };
+                categoryTimers[category] = [timer];
+                activeTimerIds[category] = timer.id;
+            });
+
+            const run = parsed.activeRun;
+            if (run && MODE_TO_CATEGORY[run.mode]) {
+                const category = run.category;
+                const timer = categoryTimers[category]?.[0];
+                if (timer) {
+                    timer.state.lastMode = run.mode;
+                    timer.run = run;
+                    categoryLastMode[category] = run.mode;
+                    const sanitized = sanitizeRestoredTimer(timer, category, now);
+                    if (sanitized) {
+                        categoryTimers[category][0] = sanitized;
+                        activeTimerIds[category] = sanitized.id;
+                    }
                 }
             }
         }
+
+        // Guarantee every category has at least one usable timer and a valid selection.
+        Object.keys(CATEGORY_META).forEach(category => {
+            if (!Array.isArray(categoryTimers[category]) || categoryTimers[category].length === 0) {
+                const mode = category === 'kitchen' ? 'cooking' : createDefaultTimerState(category).lastMode;
+                const state = createDefaultTimerState(category, mode);
+                if (category === 'kitchen') {
+                    state.timeLeft = cookingDurationMins * 60;
+                    state.currentSessionDuration = cookingDurationMins * 60;
+                }
+                categoryTimers[category] = [{
+                    id: `timer-${category}-1`,
+                    name: defaultTimerName(category, mode),
+                    category,
+                    state,
+                    run: null
+                }];
+            }
+            const timers = categoryTimers[category];
+            if (!timers.some(timer => timer.id === activeTimerIds[category])) {
+                activeTimerIds[category] = timers[0].id;
+            }
+        });
     } catch (e) {
         console.log('Storage restore error', e);
     }
@@ -621,14 +1028,28 @@ function syncActiveRunToClock(run, now = Date.now()) {
 }
 
 function isViewingActiveRun() {
-    return Boolean(activeRun && activeRun.category === currentCategory && activeRun.mode === currentMode);
+    const selected = getSelectedTimer();
+    return Boolean(
+        activeRun &&
+        activeRun.category === currentCategory &&
+        activeRun.mode === currentMode &&
+        (!activeRun.timerId || !selected || activeRun.timerId === selected.id)
+    );
+}
+
+function getBackgroundRunningTimers() {
+    return getAllRunningTimers().filter(timer => {
+        return !(isTimerSelected(timer) && !isBoardMode(currentMode));
+    });
 }
 
 function updateCategoryRunningIndicators() {
     const kitchenRunning = multiTimers.some(t => t.isRunning) || grillTimers.some(t => t.isRunning);
+    const runningTimers = getAllRunningTimers();
     categoryBtns.forEach(btn => {
         const cat = btn.dataset.category;
-        const isCatRunning = (activeRun && activeRun.category === cat) || (cat === 'kitchen' && kitchenRunning);
+        const isCatRunning = runningTimers.some(timer => timer.category === cat)
+            || (cat === 'kitchen' && kitchenRunning);
         btn.classList.toggle('has-running', Boolean(isCatRunning));
     });
     updateActiveTimersBadge();
@@ -638,30 +1059,30 @@ function updateActiveTimerBanner() {
     updateCategoryRunningIndicators();
     if (!activeTimerBanner || !activeBannerText) return;
 
-    const showBanner = Boolean(activeRun && !isViewingActiveRun());
-    if (!showBanner) {
+    const backgroundTimers = getBackgroundRunningTimers().sort((a, b) => {
+        return getTimerDisplaySeconds(a) - getTimerDisplaySeconds(b);
+    });
+    const timer = backgroundTimers[0] || null;
+    bannerTimerId = timer ? timer.id : null;
+
+    if (!timer) {
         activeTimerBanner.classList.add('hidden');
         return;
     }
 
-    const catLabel = CATEGORY_META[activeRun.category]?.label || activeRun.category;
-    const modeLabel = MODE_NAME_MAP[activeRun.mode] || activeRun.mode;
-    const catState = categoryStates[activeRun.category];
-    let timeText = '';
+    const mode = getTimerMode(timer);
+    const state = timer.state || {};
+    const timeText = mode === 'deadline'
+        ? formatDeadlineShort(state.deadlineTarget)
+        : mode === 'turns' && state.isOvertime
+            ? `-${formatTime(getTimerDisplaySeconds(timer))}`
+            : formatTime(getTimerDisplaySeconds(timer));
+    const extraCount = backgroundTimers.length - 1;
+    const extraText = extraCount > 0 ? ` · +${extraCount} more running` : '';
 
-    if (activeRun.mode === 'flowtime') {
-        timeText = formatTime(catState.elapsedFlowtime || 0);
-    } else if (activeRun.mode === 'deadline') {
-        timeText = formatDeadlineShort();
-    } else if (activeRun.mode === 'turns' && catState.isOvertime) {
-        timeText = `-${formatTime(catState.timeLeft || 0)}`;
-    } else {
-        timeText = formatTime(Math.max(0, catState.timeLeft || 0));
-    }
-
-    activeBannerText.textContent = `${catLabel} (${modeLabel}) running · ${timeText}`;
+    activeBannerText.textContent = `${getTimerDisplayName(timer)} running · ${timeText}${extraText}`;
     if (bannerPauseBtn) {
-        bannerPauseBtn.textContent = activeRun.mode === 'flowtime' ? 'Stop' : 'Pause';
+        bannerPauseBtn.textContent = mode === 'flowtime' ? 'Stop' : 'Pause';
     }
     activeTimerBanner.classList.remove('hidden');
 }
@@ -705,8 +1126,7 @@ function recordTimerCompletion(entry) {
 }
 
 function updateActiveTimersBadge() {
-    const runningCount =
-        (activeRun && activeRun.mode !== 'multi' && activeRun.mode !== 'grill' ? 1 : 0) +
+    const runningCount = getAllRunningTimers().length +
         multiTimers.filter(timer => timer.isRunning).length +
         grillTimers.filter(timer => timer.isRunning).length;
 
@@ -774,34 +1194,36 @@ function buildActiveTimersModel(now = Date.now()) {
 
     const active = [];
 
-    const addMainTimer = (category, mode, status, state, run = null) => {
-        const isCountUp = mode === 'flowtime' || mode === 'stopwatch' || (mode === 'turns' && state?.isOvertime);
-        const isOvertime = Boolean(mode === 'turns' && state?.isOvertime);
-        const totalSeconds = Math.max(0, state?.currentSessionDuration || 0);
+    getAllTimers().forEach(timer => {
+        const status = getTimerActivityStatus(timer, now);
+        if (!status) return;
 
-        let displaySeconds = 0;
-        let startedAt = state?.sessionStartedAt || null;
+        const state = timer.state || {};
+        const mode = getTimerMode(timer);
+        if (isBoardMode(mode)) return;
+
+        const isCountUp = mode === 'flowtime' || mode === 'stopwatch' || (mode === 'turns' && state.isOvertime);
+        const isOvertime = Boolean(mode === 'turns' && state.isOvertime);
+        const totalSeconds = Math.max(0, state.currentSessionDuration || 0);
+        const displaySeconds = getTimerDisplaySeconds(timer, now);
+
+        let startedAt = timer.run
+            ? (timer.run.startedAt || timer.run.expectedStartTime || state.sessionStartedAt || null)
+            : (state.sessionStartedAt || null);
         let endAt = null;
         let isProvisionalEnd = false;
 
-        if (run) {
-            displaySeconds = getMainTimerRemaining(run, now);
-            startedAt = run.startedAt || run.expectedStartTime || startedAt;
+        if (timer.run) {
             if (mode === 'deadline') {
-                endAt = deadlineTarget || null;
+                endAt = state.deadlineTarget || null;
             } else if (!isCountUp) {
-                endAt = run.expectedEndTime || null;
+                endAt = timer.run.expectedEndTime || null;
             }
-        } else {
-            displaySeconds = mode === 'flowtime'
-                ? Math.max(0, state?.elapsedFlowtime || 0)
-                : Math.max(0, state?.timeLeft || 0);
-            if (mode === 'deadline') {
-                endAt = deadlineTarget || null;
-            } else if (!isCountUp && displaySeconds > 0) {
-                endAt = now + (displaySeconds * 1000);
-                isProvisionalEnd = true;
-            }
+        } else if (mode === 'deadline') {
+            endAt = state.deadlineTarget || null;
+        } else if (!isCountUp && displaySeconds > 0) {
+            endAt = now + (displaySeconds * 1000);
+            isProvisionalEnd = true;
         }
 
         let progressPercent = 0;
@@ -815,13 +1237,13 @@ function buildActiveTimersModel(now = Date.now()) {
         }
 
         active.push({
-            key: `main:${category}:${mode}`,
+            key: `main:${timer.id}`,
             source: 'main',
-            category,
+            category: timer.category,
             mode,
-            categoryLabel: CATEGORY_META[category]?.label || category,
+            categoryLabel: CATEGORY_META[timer.category]?.label || timer.category,
             modeLabel: MODE_NAME_MAP[mode] || mode,
-            name: getMainTimerDisplayName(category, mode, state),
+            name: getTimerDisplayName(timer),
             status,
             displaySeconds,
             totalSeconds,
@@ -831,46 +1253,8 @@ function buildActiveTimersModel(now = Date.now()) {
             startedAt,
             endAt,
             isProvisionalEnd,
-            timerId: null
+            timerId: timer.id
         });
-    };
-
-    if (activeRun && activeRun.mode !== 'multi' && activeRun.mode !== 'grill') {
-        const state = categoryStates[activeRun.category] || {};
-        addMainTimer(activeRun.category, activeRun.mode, 'running', state, activeRun);
-    }
-
-    Object.keys(categoryStates).forEach(category => {
-        if (activeRun && activeRun.category === category) return;
-        const state = categoryStates[category];
-        if (!state) return;
-
-        const mode = state.lastMode;
-        if (!mode || mode === 'multi' || mode === 'grill') return;
-
-        if (mode === 'deadline') {
-            const remaining = deadlineTarget ? Math.floor((deadlineTarget - now) / 1000) : 0;
-            if (deadlineTarget && remaining > 0 && (state.timeLeft || 0) > 0) {
-                addMainTimer(category, mode, 'paused', state);
-            }
-            return;
-        }
-
-        if (!state.sessionStartedAt) return;
-
-        const totalSeconds = Math.max(0, state.currentSessionDuration || 0);
-        const timeValue = mode === 'flowtime'
-            ? Math.max(0, state.elapsedFlowtime || 0)
-            : Math.max(0, state.timeLeft || 0);
-
-        const hasElapsed = mode === 'turns' && state.isOvertime
-            ? true
-            : (totalSeconds > 0 ? timeValue < totalSeconds : timeValue > 0);
-
-        if (!hasElapsed) return;
-        if (mode !== 'flowtime' && mode !== 'stopwatch' && mode !== 'turns' && timeValue <= 0) return;
-
-        addMainTimer(category, mode, 'paused', state);
     });
 
     multiTimers.forEach(timer => {
@@ -1001,7 +1385,7 @@ function renderActiveTimerCard(timer, now = Date.now()) {
     ` : '';
 
     const stopLabel = timer.source === 'main' ? 'Stop' : 'Remove';
-    const showProgress = !timer.isCountUp || timer.isOvertime;
+    const showProgress = timer.mode !== 'deadline' && (!timer.isCountUp || timer.isOvertime);
 
     return `
         <article class="active-timer-card ${timer.status}" data-timer-key="${escapeHtml(timer.key)}" data-category="${escapeHtml(timer.category)}" data-source="${escapeHtml(timer.source)}" aria-label="${escapeHtml(`${timer.name}, ${statusLabel}, ${timeText} remaining`)}">
@@ -1100,7 +1484,7 @@ function renderActiveTimersDashboard(force = false) {
     updateActiveTimersBadge();
 
     const signature = [
-        model.active.map(timer => `${timer.key}:${timer.status}`).join('|'),
+        model.active.map(timer => `${timer.key}:${timer.status}:${timer.mode}`).join('|'),
         model.completed.map(entry => entry.id).join('|'),
         displayPrefs?.info?.startTime ? 'start' : '',
         displayPrefs?.info?.endTime ? 'end' : '',
@@ -1210,104 +1594,31 @@ function getActiveTimerByKey(key) {
     return model.active.find(timer => timer.key === key) || null;
 }
 
-function getMainTimerRunLabel(run) {
-    if (!run) return 'Timer';
-    const categoryLabel = CATEGORY_META[run.category]?.label || run.category;
-    const modeLabel = MODE_NAME_MAP[run.mode] || run.mode;
-    return categoryLabel === modeLabel ? categoryLabel : `${categoryLabel} (${modeLabel})`;
-}
-
-function getActiveTimerRunLabel(timer) {
-    if (!timer) return 'Timer';
-    return timer.categoryLabel === timer.modeLabel
-        ? timer.categoryLabel
-        : `${timer.categoryLabel} (${timer.modeLabel})`;
-}
-
-function resolveTimerSwitchConfirmation(confirmed) {
-    if (!timerSwitchModal || !timerSwitchModal.classList.contains('open')) return;
-
-    timerSwitchModal.classList.remove('open');
-    const focusTarget = pendingTimerSwitchFocus;
-    pendingTimerSwitchFocus = null;
-
-    if (pendingTimerSwitchResolver) {
-        const resolve = pendingTimerSwitchResolver;
-        pendingTimerSwitchResolver = null;
-        resolve(confirmed);
-    }
-
-    if (focusTarget && document.contains(focusTarget) && focusTarget.offsetParent !== null) {
-        focusTarget.focus({ preventScroll: true });
-    } else if (currentView !== 'timers' && startBtn) {
-        startBtn.focus({ preventScroll: true });
-    }
-}
-
-function requestTimerSwitchConfirmation(runningLabel, targetLabel) {
-    if (!timerSwitchModal || !timerSwitchMessage || !timerSwitchConfirm) {
-        return Promise.resolve(true);
-    }
-
-    if (pendingTimerSwitchResolver) {
-        resolveTimerSwitchConfirmation(false);
-    }
-
-    pendingTimerSwitchFocus = document.activeElement;
-    timerSwitchMessage.textContent = `${runningLabel} is still running. Starting ${targetLabel} will pause it and keep its progress. You can resume it from Active Timers.`;
-    timerSwitchConfirm.textContent = `Start ${targetLabel}`;
-    timerSwitchModal.classList.add('open');
-
-    if (timerSwitchCancel) {
-        timerSwitchCancel.focus({ preventScroll: true });
-    }
-
-    return new Promise(resolve => {
-        pendingTimerSwitchResolver = resolve;
-    });
-}
-
 function syncMainTimerForegroundIfNeeded(timer) {
-    if (currentCategory !== timer.category || currentMode !== timer.mode) return;
-    applyCategoryState(timer.category, timer.mode);
-    const running = Boolean(activeRun && activeRun.category === timer.category && activeRun.mode === timer.mode);
-    isRunning = running;
-    if (running) {
-        syncActiveRunToClock(activeRun);
-        startBtn.textContent = timer.mode === 'flowtime' ? 'Stop & Break' : 'Pause';
-    } else {
-        startBtn.textContent = 'Start';
-    }
+    if (!timer || !isTimerSelected(timer)) return;
+    syncTimerStateToForeground(timer);
     updateDisplay();
+    updateCategoryTimerTabs();
 }
 
-async function resumeMainTimerFromDashboard(timer) {
-    if (activeRun && (activeRun.category !== timer.category || activeRun.mode !== timer.mode)) {
-        const confirmed = await requestTimerSwitchConfirmation(
-            getMainTimerRunLabel(activeRun),
-            getActiveTimerRunLabel(timer)
-        );
-        if (!confirmed) return;
-        if (activeRun && (activeRun.category !== timer.category || activeRun.mode !== timer.mode)) {
-            pauseActiveRun();
-        }
-    }
-    startBackgroundRun(timer.category, timer.mode);
+function resumeMainTimerFromDashboard(timer) {
+    if (!timer) return;
+    if (!timer.run) startTimerRun(timer, { silent: true });
     syncMainTimerForegroundIfNeeded(timer);
     updateActiveTimerBanner();
+    updateCategoryTimerTabs();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
 }
 
 function resetMainTimerFromDashboard(timer) {
-    if (activeRun && activeRun.category === timer.category && activeRun.mode === timer.mode) {
-        clearActiveRun();
-    }
+    if (!timer) return;
+    const state = timer.state || (timer.state = {});
+    const mode = getTimerMode(timer);
+    timer.run = null;
 
-    const state = categoryStates[timer.category] || {};
-    let defaultDuration = getDefaultDurationForMode(timer.mode);
-
-    if (timer.mode === 'deadline') {
-        deadlineTarget = null;
-        localStorage.removeItem('pomodoroDeadline');
+    let defaultDuration = getTimerDefaultDuration(timer, mode);
+    if (mode === 'deadline') {
+        state.deadlineTarget = null;
         defaultDuration = 0;
     }
 
@@ -1324,54 +1635,66 @@ function resetMainTimerFromDashboard(timer) {
         state.currentCycle = 1;
         state.isIntervalRest = false;
     }
+    if (mode === 'breath') {
+        state.breathPhaseIndex = 0;
+        state.breathTimeInPhase = 0;
+    }
+    if (mode === 'turns') {
+        state.currentTurnIndex = 0;
+    }
 
-    if (currentCategory === timer.category && currentMode === timer.mode) {
-        applyCategoryState(timer.category, timer.mode);
+    if (isTimerSelected(timer)) {
+        syncTimerStateToForeground(timer);
+        if (mode === 'deadline') {
+            deadlineTarget = null;
+            localStorage.removeItem('pomodoroDeadline');
+        }
         isRunning = false;
         startBtn.textContent = 'Start';
-        expectedEndTime = null;
-        expectedStartTime = null;
-        sessionStartedAt = null;
         updateDisplay();
     }
 
     saveTimerSessionState();
     updateActiveTimerBanner();
+    updateCategoryTimerTabs();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
 }
 
 function stopMainTimerFromDashboard(timer) {
-    if (activeRun && activeRun.category === timer.category && activeRun.mode === timer.mode) {
-        pauseActiveRun();
-    }
-    const state = categoryStates[timer.category];
+    if (!timer) return;
+    if (timer.run) pauseTimerRun(timer, { silent: true });
+    const state = timer.state;
     if (state) {
         state.sessionStartedAt = null;
-        if (timer.mode === 'flowtime') state.elapsedFlowtime = 0;
+        if (getTimerMode(timer) === 'flowtime') state.elapsedFlowtime = 0;
     }
-    if (currentCategory === timer.category && currentMode === timer.mode) {
+    if (isTimerSelected(timer)) {
         sessionStartedAt = null;
-        if (timer.mode === 'flowtime') elapsedFlowtime = 0;
+        if (getTimerMode(timer) === 'flowtime') elapsedFlowtime = 0;
         isRunning = false;
         startBtn.textContent = 'Start';
         updateDisplay();
     }
     saveTimerSessionState();
     updateActiveTimerBanner();
+    updateCategoryTimerTabs();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
 }
 
 function adjustMainTimerFromDashboard(timer, deltaSeconds) {
-    if (!deltaSeconds) return;
+    if (!timer || !deltaSeconds) return;
     const now = Date.now();
-    const state = categoryStates[timer.category];
+    const state = timer.state;
     if (!state) return;
+    const mode = getTimerMode(timer);
 
-    if (timer.mode === 'deadline') {
-        if (!deadlineTarget) return;
-        deadlineTarget = Math.max(now + 1000, deadlineTarget + (deltaSeconds * 1000));
-        localStorage.setItem('pomodoroDeadline', String(deadlineTarget));
-        state.timeLeft = Math.max(0, Math.floor((deadlineTarget - now) / 1000));
-        if (currentCategory === timer.category && currentMode === timer.mode) {
-            applyCategoryState(timer.category, timer.mode);
+    if (mode === 'deadline') {
+        if (!state.deadlineTarget) return;
+        state.deadlineTarget = Math.max(now + 1000, state.deadlineTarget + (deltaSeconds * 1000));
+        state.timeLeft = Math.max(0, Math.floor((state.deadlineTarget - now) / 1000));
+        if (isTimerSelected(timer)) {
+            syncTimerStateToForeground(timer);
+            localStorage.setItem('pomodoroDeadline', String(deadlineTarget));
             updateDisplay();
         }
         saveTimerSessionState();
@@ -1379,22 +1702,24 @@ function adjustMainTimerFromDashboard(timer, deltaSeconds) {
         return;
     }
 
-    const isActiveHere = activeRun && activeRun.category === timer.category && activeRun.mode === timer.mode;
-    const nextRemaining = Math.max(0, timer.displaySeconds + deltaSeconds);
+    const currentRemaining = getTimerDisplaySeconds(timer, now);
+    const nextRemaining = Math.max(0, currentRemaining + deltaSeconds);
     state.currentSessionDuration = Math.max(1, (state.currentSessionDuration || 0) + deltaSeconds);
     state.timeLeft = nextRemaining;
 
-    if (isActiveHere) {
-        activeRun.expectedEndTime = now + (nextRemaining * 1000);
-        if (nextRemaining <= 0) activeRun.expectedEndTime = now;
+    if (timer.run) {
+        timer.run.expectedEndTime = now + (nextRemaining * 1000);
+        if (nextRemaining <= 0) timer.run.expectedEndTime = now;
     }
 
-    if (currentCategory === timer.category && currentMode === timer.mode) {
-        applyCategoryState(timer.category, timer.mode);
+    if (isTimerSelected(timer)) {
+        syncTimerStateToForeground(timer);
         updateDisplay();
     }
     saveTimerSessionState();
     updateActiveTimerBanner();
+    updateCategoryTimerTabs();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
 }
 
 function adjustMultiTimerDuration(id, deltaSeconds) {
@@ -1437,12 +1762,19 @@ function adjustGrillTimerDuration(id, deltaSeconds) {
     updateCategoryRunningIndicators();
 }
 
-async function toggleActiveTimer(timer) {
+function getMainTimerForDashboardEntry(timer) {
+    if (!timer || timer.source !== 'main') return null;
+    return getTimerById(timer.timerId);
+}
+
+function toggleActiveTimer(timer) {
     if (timer.source === 'main') {
-        if (timer.status === 'running') {
-            pauseActiveRun();
+        const mainTimer = getMainTimerForDashboardEntry(timer);
+        if (!mainTimer) return;
+        if (mainTimer.run) {
+            pauseTimerRun(mainTimer, { silent: true });
         } else {
-            await resumeMainTimerFromDashboard(timer);
+            resumeMainTimerFromDashboard(mainTimer);
         }
         return;
     }
@@ -1457,7 +1789,7 @@ async function toggleActiveTimer(timer) {
 
 function resetActiveTimer(timer) {
     if (timer.source === 'main') {
-        resetMainTimerFromDashboard(timer);
+        resetMainTimerFromDashboard(getMainTimerForDashboardEntry(timer));
     } else if (timer.source === 'multi') {
         resetMultiTimer(timer.timerId);
     } else if (timer.source === 'grill') {
@@ -1467,7 +1799,7 @@ function resetActiveTimer(timer) {
 
 function stopActiveTimer(timer) {
     if (timer.source === 'main') {
-        stopMainTimerFromDashboard(timer);
+        stopMainTimerFromDashboard(getMainTimerForDashboardEntry(timer));
     } else if (timer.source === 'multi') {
         deleteTimer(timer.timerId);
     } else if (timer.source === 'grill') {
@@ -1477,7 +1809,7 @@ function stopActiveTimer(timer) {
 
 function adjustActiveTimer(timer, deltaSeconds) {
     if (timer.source === 'main') {
-        adjustMainTimerFromDashboard(timer, deltaSeconds);
+        adjustMainTimerFromDashboard(getMainTimerForDashboardEntry(timer), deltaSeconds);
     } else if (timer.source === 'multi') {
         adjustMultiTimerDuration(timer.timerId, deltaSeconds);
     } else if (timer.source === 'grill') {
@@ -1496,7 +1828,7 @@ function highlightOpenedTimer(card, focusTarget = null) {
 
 function openActiveTimer(timer) {
     if (timer.source === 'main') {
-        switchCategory(timer.category, { restore: true, targetMode: timer.mode });
+        switchCategory(timer.category, { restore: true, targetMode: timer.mode, timerId: timer.timerId });
         requestAnimationFrame(() => {
             const stage = document.querySelector('.timer-stage');
             if (stage) {
@@ -1665,24 +1997,28 @@ function init() {
         if (versionEl) versionEl.textContent = `v${APP_VERSION} (Build ${BUILD_TIME})`;
     }
 
-    // Restore category & timer session state
+    // Seed one timer per category only after user settings are loaded, then restore saved timers.
+    initializeCategoryTimers();
     restoreTimerSessionState();
     const savedCategory = localStorage.getItem('pomodoroActiveCategory');
     const initialCategory = CATEGORY_META[savedCategory] ? savedCategory : 'focus';
 
     switchCategory(initialCategory, { restore: true });
 
-    // Resume live interval if an active timer survived reload
-    if (activeRun) {
-        syncActiveRunToClock(activeRun);
-        if (isViewingActiveRun()) {
-            applyCategoryState(currentCategory, currentMode);
-            isRunning = true;
-            startBtn.textContent = currentMode === 'flowtime' ? 'Stop & Break' : 'Pause';
-            updateDisplay();
+    // Resume the ticker when any timer survived reload, even if the selected category timer is idle.
+    if (anyMainTimerRunning()) {
+        if (activeRun) {
+            syncActiveRunToClock(activeRun);
+            if (isViewingActiveRun()) {
+                applyCategoryState(currentCategory, currentMode);
+                isRunning = true;
+                startBtn.textContent = currentMode === 'flowtime' ? 'Stop & Break' : 'Pause';
+                updateDisplay();
+            }
         }
         startTickerLoop();
         updateActiveTimerBanner();
+        updateCategoryTimerTabs();
     }
 
     if (nextTurnBtn) nextTurnBtn.onclick = () => nextTurn(true);
@@ -1717,6 +2053,22 @@ function init() {
             }
         }
     });
+
+    if (cookingNameInput) {
+        const syncCookingName = () => {
+            cookingName = cookingNameInput.value.trim();
+            const timer = getSelectedTimer();
+            if (timer && getTimerMode(timer) === 'cooking') {
+                timer.state.cookingName = cookingName;
+                updateActiveTimerBanner();
+            }
+        };
+        cookingNameInput.addEventListener('input', syncCookingName);
+        cookingNameInput.addEventListener('change', () => {
+            syncCookingName();
+            saveTimerSessionState();
+        });
+    }
 
     if (autoAdvanceTurnsToggle) autoAdvanceTurnsToggle.addEventListener('change', () => {
         autoAdvanceTurns = autoAdvanceTurnsToggle.checked;
@@ -1769,20 +2121,30 @@ function init() {
     // Background Banner Actions
     if (returnActiveBtn) {
         returnActiveBtn.addEventListener('click', () => {
-            if (activeRun) {
-                switchCategory(activeRun.category, { restore: true, targetMode: activeRun.mode });
+            const timer = getTimerById(bannerTimerId);
+            if (timer) {
+                switchCategory(timer.category, {
+                    restore: true,
+                    targetMode: getTimerMode(timer),
+                    timerId: timer.id
+                });
             }
         });
     }
 
     if (bannerPauseBtn) {
         bannerPauseBtn.addEventListener('click', () => {
-            if (!activeRun) return;
-            if (activeRun.mode === 'flowtime') {
-                switchCategory(activeRun.category, { restore: true, targetMode: activeRun.mode });
+            const timer = getTimerById(bannerTimerId);
+            if (!timer || !timer.run) return;
+            if (timer.run.mode === 'flowtime') {
+                switchCategory(timer.category, {
+                    restore: true,
+                    targetMode: 'flowtime',
+                    timerId: timer.id
+                });
                 stopFlowtime();
             } else {
-                pauseActiveRun();
+                pauseTimerRun(timer);
             }
         });
     }
@@ -1859,9 +2221,9 @@ function formatTime(seconds) {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
 
-function formatDeadlineShort() {
-    if (!deadlineTarget) return '--';
-    const diff = deadlineTarget - Date.now();
+function formatDeadlineShort(target = deadlineTarget) {
+    if (!target) return '--';
+    const diff = target - Date.now();
     if (diff <= 0) return "Time's up!";
     const days = Math.floor(diff / (1000 * 60 * 60 * 24));
     const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
@@ -2645,12 +3007,13 @@ function updateDisplay() {
         timeDisplay.textContent = formatTime(displayTime);
     }
 
-    // Update page title with active running timer if any, else foreground timer
-    if (activeRun && !isViewingActiveRun()) {
-        const activeState = categoryStates[activeRun.category];
-        const activeSecs = activeRun.mode === 'flowtime' ? activeState.elapsedFlowtime : activeState.timeLeft;
-        const activeModeName = MODE_NAME_MAP[activeRun.mode] || 'Timer';
-        document.title = `${formatTime(activeSecs)} - ${activeModeName}`;
+    // Update page title with the selected timer, or the closest background timer.
+    const backgroundTimers = getBackgroundRunningTimers().sort((a, b) => {
+        return getTimerDisplaySeconds(a) - getTimerDisplaySeconds(b);
+    });
+    if (backgroundTimers.length > 0) {
+        const backgroundTimer = backgroundTimers[0];
+        document.title = `${formatTime(getTimerDisplaySeconds(backgroundTimer))} - ${getTimerDisplayName(backgroundTimer)}`;
     } else {
         const modeName = MODE_NAME_MAP[currentMode] || 'Timer';
         let taskPart = currentTaskText.textContent ? `[${currentTaskText.textContent}] ` : '';
@@ -2935,10 +3298,200 @@ function handleIntervalTick(now = Date.now()) {
     return false;
 }
 
+// --- Multiple Timers per Category ---
+
+function formatTimerTabTime(timer) {
+    const state = timer?.state || {};
+    const mode = getTimerMode(timer);
+    const seconds = getTimerDisplaySeconds(timer);
+    if (mode === 'deadline') return formatDeadlineShort(state.deadlineTarget);
+    if (mode === 'turns' && state.isOvertime) return `-${formatTime(seconds)}`;
+    return formatTime(seconds);
+}
+
+function updateCategoryTimerTabs() {
+    if (!categoryTimerTabs || !categoryTimerTabList) return;
+
+    const showTabs = !isBoardMode(currentMode);
+    categoryTimerTabs.classList.toggle('hidden', !showTabs);
+    categoryTimerTabs.setAttribute('aria-hidden', showTabs ? 'false' : 'true');
+    if (!showTabs) return;
+
+    const timers = categoryTimers[currentCategory] || [];
+    categoryTimerTabList.innerHTML = timers.map(timer => {
+        const selected = timer.id === activeTimerIds[currentCategory];
+        const running = Boolean(timer.run);
+        const timerName = timer.name || defaultTimerName(currentCategory, getTimerMode(timer));
+        const canRemove = timers.length > 1;
+        return `
+            <div class="category-timer-tab${selected ? ' active' : ''}${running ? ' running' : ''}" data-timer-id="${escapeHtml(timer.id)}">
+                <button class="timer-tab-select" type="button" role="tab"
+                    aria-selected="${selected ? 'true' : 'false'}"
+                    data-timer-id="${escapeHtml(timer.id)}"
+                    title="Double-click to rename">
+                    <span class="tab-running-dot" aria-hidden="true"></span>
+                    <span class="timer-tab-name">${escapeHtml(timerName)}</span>
+                    <span class="timer-tab-time">${formatTimerTabTime(timer)}</span>
+                </button>
+                ${canRemove ? `<button class="timer-tab-remove" type="button" data-timer-id="${escapeHtml(timer.id)}" aria-label="Remove ${escapeHtml(timerName)}" title="Remove timer">✕</button>` : ''}
+            </div>
+        `;
+    }).join('');
+
+    if (addCategoryTimerBtn) {
+        const atLimit = timers.length >= MAX_TIMERS_PER_CATEGORY;
+        addCategoryTimerBtn.disabled = atLimit;
+        addCategoryTimerBtn.title = atLimit
+            ? `This category already has ${MAX_TIMERS_PER_CATEGORY} timers`
+            : 'Add another timer';
+    }
+    updateCategoryTimerTabTimes();
+}
+
+function updateCategoryTimerTabTimes() {
+    if (!categoryTimerTabList) return;
+    categoryTimerTabList.querySelectorAll('.category-timer-tab').forEach(tab => {
+        const timer = getTimerById(tab.dataset.timerId);
+        if (!timer) return;
+        tab.classList.toggle('running', Boolean(timer.run));
+        const timeEl = tab.querySelector('.timer-tab-time');
+        if (timeEl) timeEl.textContent = formatTimerTabTime(timer);
+    });
+}
+
+function updateCategoryTimerTabSelection() {
+    if (!categoryTimerTabList) return;
+    categoryTimerTabList.querySelectorAll('.category-timer-tab').forEach(tab => {
+        const selected = tab.dataset.timerId === activeTimerIds[currentCategory];
+        tab.classList.toggle('active', selected);
+        const selectBtn = tab.querySelector('.timer-tab-select');
+        if (selectBtn) selectBtn.setAttribute('aria-selected', selected ? 'true' : 'false');
+    });
+}
+
+function addCategoryTimer(options = {}) {
+    const timers = categoryTimers[currentCategory] || [];
+    if (timers.length >= MAX_TIMERS_PER_CATEGORY) return null;
+
+    const selected = getSelectedTimer();
+    let mode = options.mode || getTimerMode(selected || {}) || categoryLastMode[currentCategory] || 'focus';
+    if (isBoardMode(mode)) {
+        mode = currentCategory === 'kitchen' ? 'cooking' : 'focus';
+    }
+
+    const state = createDefaultTimerState(currentCategory, mode);
+    if (selected) {
+        [
+            'breathSession', 'intervalWorkTime', 'intervalRestTime',
+            'totalIntervalCycles', 'countdownPresetMins', 'cookingDurationMins',
+            'turnDuration', 'taskTitle'
+        ].forEach(key => {
+            if (selected.state[key] !== undefined) state[key] = selected.state[key];
+        });
+    }
+
+    state.lastMode = mode;
+    state.timeLeft = getTimerDefaultDuration({ category: currentCategory, state }, mode);
+    state.currentSessionDuration = state.timeLeft;
+    state.sessionStartedAt = null;
+    state.elapsedFlowtime = 0;
+    state.sessionInterruptions = 0;
+    state.sessionPausedTime = 0;
+    state.pauseStartTime = null;
+    state.isOvertime = false;
+    state.isIntervalRest = false;
+    state.currentCycle = 1;
+    state.breathPhaseIndex = 0;
+    state.breathTimeInPhase = 0;
+    state.groundingStepIndex = -1;
+    state.deadlineTarget = null;
+
+    const baseName = options.name || defaultTimerName(currentCategory, mode);
+    const timer = {
+        id: createTimerId(currentCategory),
+        name: uniqueTimerName(baseName),
+        category: currentCategory,
+        state,
+        run: null
+    };
+
+    timers.push(timer);
+    categoryTimers[currentCategory] = timers;
+    selectTimer(timer.id);
+    saveTimerSessionState();
+    updateCategoryTimerTabs();
+    updateCategoryRunningIndicators();
+    return timer;
+}
+
+function removeCategoryTimer(timerId, options = {}) {
+    const { force = false } = options;
+    const timers = categoryTimers[currentCategory] || [];
+    if (timers.length <= 1) return false;
+
+    const timer = timers.find(item => item.id === timerId);
+    if (!timer) return false;
+    if (timer.run && !force && !confirm(`Remove "${timer.name}" while it is running?`)) {
+        return false;
+    }
+
+    const index = timers.indexOf(timer);
+    categoryTimers[currentCategory] = timers.filter(item => item.id !== timerId);
+
+    if (activeTimerIds[currentCategory] === timerId) {
+        const next = categoryTimers[currentCategory][Math.min(index, categoryTimers[currentCategory].length - 1)];
+        activeTimerIds[currentCategory] = next.id;
+        selectTimer(next.id, { skipSnapshot: true });
+    }
+
+    saveTimerSessionState();
+    updateCategoryTimerTabs();
+    updateCategoryRunningIndicators();
+    updateActiveTimerBanner();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
+    return true;
+}
+
+function renameCategoryTimer(timerId, name) {
+    const timer = getTimerById(timerId);
+    const cleanName = String(name || '').trim().slice(0, 40);
+    if (!timer || !cleanName) return false;
+
+    timer.name = uniqueTimerName(cleanName, timer.id);
+    saveTimerSessionState();
+    updateCategoryTimerTabs();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
+    return true;
+}
+
+function handleCategoryTimerTabClick(event) {
+    const removeBtn = event.target.closest('.timer-tab-remove');
+    if (removeBtn) {
+        removeCategoryTimer(removeBtn.dataset.timerId);
+        return;
+    }
+
+    const selectBtn = event.target.closest('.timer-tab-select');
+    if (selectBtn) {
+        if (getSelectedTimer()?.id !== selectBtn.dataset.timerId) {
+            selectTimer(selectBtn.dataset.timerId);
+        }
+    }
+}
+
+function handleCategoryTimerTabDoubleClick(event) {
+    const selectBtn = event.target.closest('.timer-tab-select');
+    if (!selectBtn) return;
+    const timer = getTimerById(selectBtn.dataset.timerId);
+    if (!timer) return;
+    const nextName = window.prompt('Rename timer', timer.name);
+    if (nextName !== null) renameCategoryTimer(timer.id, nextName);
+}
+
 // --- Contextual Category & Mode Navigation ---
 
 function switchCategory(category, options = {}) {
-    const { restore = true, targetMode = null } = options;
+    const { restore = true, targetMode = null, timerId = null } = options;
 
     hideActiveTimersDashboard();
 
@@ -2972,20 +3525,81 @@ function switchCategory(category, options = {}) {
 
     localStorage.setItem('pomodoroActiveCategory', category);
 
-    // Choose submode: explicit target -> active running mode in this category -> saved lastMode -> first submode
+    // Resolve the selected timer instance for this category.
+    const timers = categoryTimers[category] || [];
+    let timer = timerId ? getTimerById(timerId) : null;
+    if (!timer || timer.category !== category) {
+        timer = timers.find(item => item.id === activeTimerIds[category]) || timers[0] || null;
+    }
+    if (!timer) {
+        const mode = category === 'kitchen' ? 'cooking' : createDefaultTimerState(category).lastMode;
+        timer = {
+            id: `timer-${category}-1`,
+            name: defaultTimerName(category, mode),
+            category,
+            state: createDefaultTimerState(category, mode),
+            run: null
+        };
+        categoryTimers[category] = [timer];
+    }
+    activeTimerIds[category] = timer.id;
+    currentTimerId = timer.id;
+    categoryStates[category] = timer.state;
+
+    activeRun = timer.run || null;
+    expectedEndTime = activeRun?.expectedEndTime ?? null;
+    expectedStartTime = activeRun?.expectedStartTime ?? null;
+    breathPhaseStartTime = activeRun?.breathPhaseStartTime ?? null;
+    isRunning = Boolean(activeRun);
+
+    // Choose submode: explicit target -> running mode -> last category view -> timer's saved mode -> first submode
     let chosenMode = targetMode;
-    if (!chosenMode && activeRun && activeRun.category === category) {
-        chosenMode = activeRun.mode;
-    }
-    if (!chosenMode && categoryStates[category]?.lastMode) {
-        chosenMode = categoryStates[category].lastMode;
-    }
+    if (!chosenMode && timer.run) chosenMode = timer.run.mode;
+    if (!chosenMode) chosenMode = categoryLastMode[category];
+    if (!chosenMode) chosenMode = timer.state.lastMode;
     if (!chosenMode) {
         const firstSubmode = document.querySelector(`.mode-switcher[data-category="${category}"] .mode-btn`);
         chosenMode = firstSubmode ? firstSubmode.dataset.mode : 'focus';
     }
+    if (!isBoardMode(chosenMode)) {
+        timer.state.lastMode = chosenMode;
+    }
+    categoryLastMode[category] = chosenMode;
 
-    renderModeView(chosenMode, { preserveState: restore });
+    applyCategoryState(category, chosenMode);
+    renderModeView(chosenMode, { preserveState: restore && !isBoardMode(chosenMode) });
+    updateCategoryTimerTabs();
+    updateActiveTimerBanner();
+}
+
+function selectTimer(timerId, options = {}) {
+    const timer = getTimerById(timerId);
+    if (!timer || timer.category !== currentCategory) return;
+
+    if (!options.skipSnapshot && getSelectedTimer()?.id !== timer.id) {
+        snapshotCurrentCategoryState();
+    }
+
+    activeTimerIds[currentCategory] = timer.id;
+    currentTimerId = timer.id;
+    categoryStates[currentCategory] = timer.state;
+
+    activeRun = timer.run || null;
+    expectedEndTime = activeRun?.expectedEndTime ?? null;
+    expectedStartTime = activeRun?.expectedStartTime ?? null;
+    breathPhaseStartTime = activeRun?.breathPhaseStartTime ?? null;
+    isRunning = Boolean(activeRun);
+
+    const mode = options.mode || timer.run?.mode || timer.state.lastMode || categoryLastMode[currentCategory] || 'focus';
+    if (!isBoardMode(mode)) {
+        timer.state.lastMode = mode;
+    }
+    categoryLastMode[currentCategory] = mode;
+
+    applyCategoryState(currentCategory, mode);
+    renderModeView(mode, { preserveState: true });
+    updateCategoryTimerTabSelection();
+    updateCategoryTimerTabTimes();
     updateActiveTimerBanner();
 }
 
@@ -3003,6 +3617,7 @@ function switchMode(mode) {
     }
 
     renderModeView(mode, { preserveState: false });
+    updateCategoryTimerTabs();
     saveTimerSessionState();
     updateActiveTimerBanner();
 }
@@ -3010,8 +3625,15 @@ function switchMode(mode) {
 function renderModeView(mode, { preserveState = false } = {}) {
     currentSubMode = mode;
     currentMode = mode;
-    if (categoryStates[currentCategory]) {
-        categoryStates[currentCategory].lastMode = mode;
+    categoryLastMode[currentCategory] = mode;
+    const selectedTimer = getSelectedTimer();
+    if (!isBoardMode(mode)) {
+        if (categoryStates[currentCategory]) {
+            categoryStates[currentCategory].lastMode = mode;
+        }
+        if (selectedTimer) {
+            selectedTimer.state.lastMode = mode;
+        }
     }
 
     // Update Mode Buttons UI
@@ -3031,6 +3653,7 @@ function renderModeView(mode, { preserveState = false } = {}) {
 
     // Hide all mode-specific panels
     breathOptions.classList.add('hidden');
+    if (cookingOptions) cookingOptions.classList.add('hidden');
     if (customBreathConfig) customBreathConfig.classList.add('hidden');
     breathInstruction.classList.add('hidden');
     groundingInstruction.classList.add('hidden');
@@ -3138,6 +3761,15 @@ function renderModeView(mode, { preserveState = false } = {}) {
             currentSessionDuration = modes.long * 60;
             timeLeft = currentSessionDuration;
         }
+    } else if (mode === 'cooking') {
+        document.body.classList.add('kitchen-mode');
+        if (cookingOptions) cookingOptions.classList.remove('hidden');
+        titleDisplay.textContent = 'Cook Timer';
+        if (cookingNameInput) cookingNameInput.value = cookingName;
+        if (!preserveState && !runningHere) {
+            currentSessionDuration = cookingDurationMins * 60;
+            timeLeft = currentSessionDuration;
+        }
     } else if (mode === 'multi') {
         document.body.classList.add('multi-mode');
         multiTimerDashboard.classList.remove('hidden');
@@ -3191,6 +3823,9 @@ function renderModeView(mode, { preserveState = false } = {}) {
     // Sync State & Controls
     if (runningHere) {
         syncActiveRunToClock(activeRun);
+        expectedEndTime = activeRun?.expectedEndTime ?? null;
+        expectedStartTime = activeRun?.expectedStartTime ?? null;
+        breathPhaseStartTime = activeRun?.breathPhaseStartTime ?? null;
         applyCategoryState(currentCategory, currentMode);
         isRunning = true;
         startBtn.textContent = currentMode === 'flowtime' ? 'Stop & Break' : 'Pause';
@@ -3204,6 +3839,7 @@ function renderModeView(mode, { preserveState = false } = {}) {
     }
 
     updateDisplay();
+    updateCategoryTimerTabs();
 }
 
 function applyTheme(themeValue) {
@@ -3233,7 +3869,7 @@ function addToHistory(taskName, durationOverride = null, interruptions = null, p
     const finalInterruptions = interruptions !== null ? interruptions : sessionInterruptions;
     let finalPausedTime = pausedTime !== null ? pausedTime : sessionPausedTime;
 
-    if (pauseStartTime) {
+    if (pausedTime === null && pauseStartTime) {
         const currentPauseDuration = Math.round((Date.now() - pauseStartTime) / 1000);
         finalPausedTime += currentPauseDuration;
     }
@@ -3490,79 +4126,403 @@ function showNotification(customMsg = null) {
     }
 }
 
-function clearActiveRun() {
-    if (timerId) {
-        clearInterval(timerId);
-        timerId = null;
+function syncTimerClock(timer, now = Date.now()) {
+    if (!timer || !timer.run) return 0;
+    const run = timer.run;
+    const state = timer.state;
+
+    if (run.mode === 'flowtime') {
+        const elapsed = Math.max(0, Math.floor((now - run.expectedStartTime) / 1000));
+        state.elapsedFlowtime = elapsed;
+        return elapsed;
     }
+    if (run.mode === 'stopwatch') {
+        const elapsed = Math.max(0, Math.floor((now - run.expectedStartTime) / 1000));
+        state.timeLeft = elapsed;
+        return elapsed;
+    }
+    if (run.mode === 'deadline') {
+        const remaining = state.deadlineTarget
+            ? Math.max(0, Math.floor((state.deadlineTarget - now) / 1000))
+            : 0;
+        state.timeLeft = remaining;
+        return remaining;
+    }
+    if (run.mode === 'turns' && state.isOvertime) {
+        const overtime = Math.max(0, Math.floor((now - run.expectedStartTime) / 1000));
+        state.timeLeft = overtime;
+        return overtime;
+    }
+
+    const remaining = Math.max(0, Math.ceil((run.expectedEndTime - now) / 1000));
+    state.timeLeft = remaining;
+    return remaining;
+}
+
+function syncTimerStateToForeground(timer) {
+    if (!timer) return;
+    categoryStates[timer.category] = timer.state;
+
+    if (timer.category === currentCategory) {
+        activeTimerIds[currentCategory] = timer.id;
+        currentTimerId = timer.id;
+        activeRun = timer.run || null;
+        expectedEndTime = activeRun?.expectedEndTime ?? null;
+        expectedStartTime = activeRun?.expectedStartTime ?? null;
+        breathPhaseStartTime = activeRun?.breathPhaseStartTime ?? null;
+        isRunning = Boolean(activeRun);
+        applyCategoryState(currentCategory, getTimerMode(timer));
+    }
+}
+
+function buildRunForTimer(timer, now = Date.now()) {
+    const state = timer.state || {};
+    const mode = getTimerMode(timer);
+    let duration = Number(state.timeLeft);
+    if (!Number.isFinite(duration)) duration = getTimerDefaultDuration(timer, mode);
+    duration = Math.max(0, duration);
+
+    if (!state.sessionStartedAt && mode !== 'deadline') {
+        state.sessionStartedAt = now;
+    }
+
+    let expectedEndTime = null;
+    let expectedStartTime = null;
+
+    if (mode === 'flowtime') {
+        expectedStartTime = now - (Math.max(0, state.elapsedFlowtime || 0) * 1000);
+    } else if (mode === 'stopwatch') {
+        expectedStartTime = now - (duration * 1000);
+    } else if (mode === 'turns' && state.isOvertime) {
+        expectedStartTime = now - (duration * 1000);
+    } else if (mode !== 'deadline') {
+        expectedEndTime = now + (duration * 1000);
+    }
+
+    const run = {
+        timerId: timer.id,
+        category: timer.category,
+        mode,
+        expectedEndTime,
+        expectedStartTime,
+        startedAt: mode === 'deadline' ? null : (state.sessionStartedAt || now),
+        breathPhaseStartTime: null
+    };
+    timer.run = run;
+    return run;
+}
+
+function startTimerRun(timer, options = {}) {
+    const { silent = false } = options;
+    if (!timer || timer.run) return false;
+
+    const state = timer.state || (timer.state = {});
+    if (state.pauseStartTime) {
+        state.sessionPausedTime = (state.sessionPausedTime || 0) + Math.max(0, Math.round((Date.now() - state.pauseStartTime) / 1000));
+        state.pauseStartTime = null;
+    }
+
+    const run = buildRunForTimer(timer);
+    if (isTimerSelected(timer)) {
+        activeRun = run;
+        expectedEndTime = run.expectedEndTime;
+        expectedStartTime = run.expectedStartTime;
+        breathPhaseStartTime = run.breathPhaseStartTime;
+        isRunning = true;
+        applyCategoryState(timer.category, getTimerMode(timer));
+        startBtn.textContent = getTimerMode(timer) === 'flowtime' ? 'Stop & Break' : 'Pause';
+    }
+
+    if (!silent) playFeedback('start');
+    startTickerLoop();
+    saveTimerSessionState();
+    updateCategoryTimerTabs();
+    updateCategoryRunningIndicators();
+    updateActiveTimerBanner();
+    return true;
+}
+
+function pauseTimerRun(timer, options = {}) {
+    const { silent = false } = options;
+    if (!timer || !timer.run) return false;
+
+    const run = timer.run;
+    const now = Date.now();
+    syncTimerClock(timer, now);
+
+    if (run.mode === 'focus' || run.mode === 'flowtime') {
+        timer.state.sessionInterruptions = (timer.state.sessionInterruptions || 0) + 1;
+        timer.state.pauseStartTime = now;
+    }
+
+    timer.run = null;
+    if (isTimerSelected(timer)) {
+        isRunning = false;
+        startBtn.textContent = 'Start';
+        syncTimerStateToForeground(timer);
+        updateDisplay();
+    }
+
+    if (!silent) playFeedback('pause');
+    saveTimerSessionState();
+    updateCategoryTimerTabs();
+    updateCategoryRunningIndicators();
+    updateActiveTimerBanner();
+    return true;
+}
+
+function clearActiveRun() {
+    const selected = getSelectedTimer();
+    if (selected) selected.run = null;
+
     activeRun = null;
     expectedEndTime = null;
     expectedStartTime = null;
     breathPhaseStartTime = null;
+    isRunning = false;
+
+    if (!anyMainTimerRunning() && timerId) {
+        clearInterval(timerId);
+        timerId = null;
+    }
 }
 
 function pauseActiveRun() {
-    if (!activeRun) return;
-    const run = activeRun;
-    const now = Date.now();
-    syncActiveRunToClock(run, now);
-
-    const catState = categoryStates[run.category];
-    if (run.mode === 'focus' || run.mode === 'flowtime') {
-        catState.sessionInterruptions = (catState.sessionInterruptions || 0) + 1;
-        catState.pauseStartTime = now;
-    }
-
-    if (isViewingActiveRun()) {
-        isRunning = false;
-        startBtn.textContent = 'Start';
-        sessionInterruptions = catState.sessionInterruptions || 0;
-        pauseStartTime = catState.pauseStartTime || null;
-    }
-
-    clearActiveRun();
-    playFeedback('pause');
-    saveTimerSessionState();
-    updateActiveTimerBanner();
-    updateDisplay();
+    const timer = getSelectedTimer();
+    if (!timer || !timer.run) return;
+    pauseTimerRun(timer);
 }
 
 function startBackgroundRun(category, mode) {
-    const now = Date.now();
-    const catState = categoryStates[category];
-    const dur = catState.timeLeft ?? getDefaultDurationForMode(mode);
+    const timers = categoryTimers[category] || [];
+    const timer = timers.find(item => item.id === activeTimerIds[category]) || timers[0];
+    if (!timer) return;
 
-    if (!catState.sessionStartedAt && mode !== 'deadline') {
-        catState.sessionStartedAt = now;
+    timer.state.lastMode = mode;
+    timer.state.timeLeft = getTimerDefaultDuration(timer, mode);
+    timer.state.currentSessionDuration = timer.state.timeLeft;
+    startTimerRun(timer, { silent: true });
+}
+
+function advanceBackgroundTimer(timer, now = Date.now()) {
+    if (!timer || !timer.run) return;
+    const mode = timer.run.mode;
+    const state = timer.state;
+
+    if (mode === 'breath') {
+        syncTimerClock(timer, now);
+        const session = BREATH_SESSIONS[state.breathSession || currentBreathSession];
+        if (session && session.phases.length > 0) {
+            let phaseIdx = state.breathPhaseIndex || 0;
+            let phase = session.phases[phaseIdx] || session.phases[0];
+            if (!timer.run.breathPhaseStartTime) {
+                timer.run.breathPhaseStartTime = now - ((state.breathTimeInPhase || 0) * 1000);
+            }
+            let timeInPhase = Math.max(0, Math.floor((now - timer.run.breathPhaseStartTime) / 1000));
+            if (timeInPhase >= phase.duration) {
+                phaseIdx = (phaseIdx + 1) % session.phases.length;
+                timeInPhase = 0;
+                timer.run.breathPhaseStartTime = now;
+                phase = session.phases[phaseIdx];
+            }
+            state.breathPhaseIndex = phaseIdx;
+            state.breathTimeInPhase = timeInPhase;
+        }
+        if ((state.timeLeft || 0) <= 0) completeBackgroundTimer(timer, now);
+        return;
     }
 
-    activeRun = {
-        category,
+    if (mode === 'interval') {
+        let guard = 0;
+        while (timer.run && guard++ < 30) {
+            const remaining = syncTimerClock(timer, now);
+            if (remaining > 0) break;
+
+            if (!state.isIntervalRest) {
+                state.isIntervalRest = true;
+                state.timeLeft = state.intervalRestTime || intervalRestTime;
+                state.currentSessionDuration = state.timeLeft;
+                timer.run.expectedEndTime = now + (state.timeLeft * 1000);
+                playFeedback('completion');
+            } else {
+                state.isIntervalRest = false;
+                state.currentCycle = (state.currentCycle || 1) + 1;
+                const cycles = state.totalIntervalCycles || totalIntervalCycles;
+                if (state.currentCycle > cycles) {
+                    completeBackgroundTimer(timer, now);
+                    break;
+                }
+                state.timeLeft = state.intervalWorkTime || intervalWorkTime;
+                state.currentSessionDuration = state.timeLeft;
+                timer.run.expectedEndTime = now + (state.timeLeft * 1000);
+                playFeedback('completion');
+            }
+        }
+        return;
+    }
+
+    if (mode === 'turns') {
+        syncTimerClock(timer, now);
+        if (state.isOvertime || (state.timeLeft || 0) > 0) return;
+
+        playFeedback('completion');
+        showNotification('Turn finished!');
+        if (autoAdvanceTurns && Array.isArray(turnsNames) && turnsNames.length > 0) {
+            state.currentTurnIndex = ((state.currentTurnIndex || 0) + 1) % turnsNames.length;
+            state.isOvertime = false;
+            state.timeLeft = (state.turnDuration || turnDuration) * 60;
+            state.currentSessionDuration = state.timeLeft;
+            timer.run.expectedEndTime = now + (state.timeLeft * 1000);
+            timer.run.startedAt = now;
+        } else {
+            state.isOvertime = true;
+            state.timeLeft = 0;
+            timer.run.expectedStartTime = now;
+            timer.run.expectedEndTime = null;
+        }
+        return;
+    }
+
+    syncTimerClock(timer, now);
+
+    if (mode === 'grounding') {
+        const sessionDur = state.currentSessionDuration || (5 * 60);
+        state.groundingStepIndex = Math.min(4, Math.max(0, Math.floor((sessionDur - (state.timeLeft || 0)) / 60)));
+    }
+
+    if (['flowtime', 'stopwatch', 'deadline'].includes(mode)) return;
+    if ((state.timeLeft || 0) <= 0) {
+        completeBackgroundTimer(timer, now);
+    }
+}
+
+function persistSessionSettings() {
+    localStorage.setItem('pomodoroSessionSettings', JSON.stringify({
+        autoStartBreaks,
+        autoStartWork,
+        longBreakInterval,
+        focusCount,
+        flowtimeRatio
+    }));
+}
+
+function completeBackgroundTimer(timer, now = Date.now()) {
+    if (!timer || !timer.run) return;
+    const state = timer.state;
+    const mode = timer.run.mode;
+    const durationSeconds = Math.max(0, state.currentSessionDuration || 0);
+    const completionName = getTimerCompletionName(timer);
+
+    timer.run = null;
+    state.sessionStartedAt = null;
+    state.pauseStartTime = null;
+
+    recordTimerCompletion({
+        source: 'main',
+        category: timer.category,
         mode,
-        expectedEndTime: (mode === 'flowtime' || mode === 'stopwatch' || mode === 'deadline' || (mode === 'turns' && catState.isOvertime))
-            ? null
-            : now + (dur * 1000),
-        expectedStartTime: (mode === 'flowtime')
-            ? now - ((catState.elapsedFlowtime || 0) * 1000)
-            : ((mode === 'stopwatch' || (mode === 'turns' && catState.isOvertime)) ? now - (dur * 1000) : null),
-        startedAt: (mode === 'deadline') ? null : (catState.sessionStartedAt || now),
-        breathPhaseStartTime: null
-    };
-    startTickerLoop();
+        name: completionName,
+        durationSeconds
+    });
+
+    if (mode === 'focus') {
+        addToHistory(
+            state.taskTitle || timer.name || 'Focus',
+            Math.round(durationSeconds / 60),
+            state.sessionInterruptions || 0,
+            state.sessionPausedTime || 0
+        );
+        focusCount++;
+        state.sessionInterruptions = 0;
+        state.sessionPausedTime = 0;
+        state.timeLeft = getTimerDefaultDuration(timer, 'focus');
+        state.currentSessionDuration = state.timeLeft;
+        persistSessionSettings();
+    } else if (mode === 'interval') {
+        state.currentCycle = 1;
+        state.isIntervalRest = false;
+        state.timeLeft = state.intervalWorkTime || intervalWorkTime;
+        state.currentSessionDuration = state.timeLeft;
+    } else {
+        state.timeLeft = getTimerDefaultDuration(timer, mode);
+        state.currentSessionDuration = state.timeLeft;
+        if (mode === 'breath') {
+            state.breathPhaseIndex = 0;
+            state.breathTimeInPhase = 0;
+        }
+        if (mode === 'turns') state.isOvertime = false;
+    }
+
+    playFeedback('completion');
+    showNotification(mode === 'focus' ? 'Focus complete! Take a break.' : 'Timer complete!');
+
+    if (mode === 'focus') {
+        autoTransitionBackgroundTimer(timer);
+    }
+
     saveTimerSessionState();
+    updateCategoryTimerTabs();
+    updateCategoryRunningIndicators();
     updateActiveTimerBanner();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
+}
+
+function autoTransitionBackgroundTimer(timer) {
+    const state = timer.state;
+    let nextMode = null;
+
+    if (state.lastMode === 'focus') {
+        if (focusCount >= longBreakInterval) {
+            nextMode = 'long';
+            focusCount = 0;
+        } else {
+            nextMode = 'short';
+        }
+    } else if (state.lastMode === 'short' || state.lastMode === 'long') {
+        nextMode = 'focus';
+    }
+
+    if (nextMode) {
+        state.lastMode = nextMode;
+        state.timeLeft = getTimerDefaultDuration(timer, nextMode);
+        state.currentSessionDuration = state.timeLeft;
+        state.sessionStartedAt = null;
+        state.isOvertime = false;
+        state.breathPhaseStartTime = null;
+        persistSessionSettings();
+
+        const shouldAutoStart = nextMode === 'focus' ? autoStartWork : autoStartBreaks;
+        if (shouldAutoStart) {
+            startTimerRun(timer, { silent: true });
+        }
+    }
+}
+
+function tickBackgroundTimers(now = Date.now()) {
+    const selectedTimer = getSelectedTimer();
+    getAllTimers().forEach(timer => {
+        if (!timer.run) return;
+        if (selectedTimer && timer.id === selectedTimer.id) return;
+        advanceBackgroundTimer(timer, now);
+    });
 }
 
 function startTickerLoop() {
     if (timerId) clearInterval(timerId);
     timerId = setInterval(() => {
+        const currentTime = Date.now();
+        tickBackgroundTimers(currentTime);
+
         if (!activeRun) {
-            clearInterval(timerId);
-            timerId = null;
+            updateCategoryTimerTabTimes();
+            updateActiveTimerBanner();
+            if (!anyMainTimerRunning() && timerId) {
+                clearInterval(timerId);
+                timerId = null;
+            }
             return;
         }
 
-        const currentTime = Date.now();
         const run = activeRun;
         const catState = categoryStates[run.category];
         const viewing = isViewingActiveRun();
@@ -3632,8 +4592,13 @@ function startTickerLoop() {
         }
         if (run.mode === 'interval') {
             const ended = handleIntervalTick(currentTime);
-            if (ended) return;
+            if (ended) {
+                updateCategoryTimerTabTimes();
+                return;
+            }
         }
+
+        updateCategoryTimerTabTimes();
 
         if (viewing) {
             updateDisplay();
@@ -3654,12 +4619,15 @@ function startTickerLoop() {
             const completedMode = run.mode;
             const completedCategory = run.category;
             const completedDur = catState.currentSessionDuration;
+            const completedTimer = getSelectedTimer();
 
             recordTimerCompletion({
                 source: 'main',
                 category: completedCategory,
                 mode: completedMode,
-                name: getMainTimerDisplayName(completedCategory, completedMode, catState),
+                name: completedTimer
+                    ? getTimerCompletionName(completedTimer)
+                    : getMainTimerDisplayName(completedCategory, completedMode, catState),
                 durationSeconds: completedDur
             });
 
@@ -3689,7 +4657,7 @@ function startTickerLoop() {
 
             if (completedMode === 'focus') {
                 addToHistory(
-                    currentTaskText.textContent || MODE_NAME_MAP[completedMode] || 'Focus',
+                    currentTaskText.textContent || completedTimer?.name || MODE_NAME_MAP[completedMode] || 'Focus',
                     Math.round(completedDur / 60),
                     catState.sessionInterruptions || 0,
                     catState.sessionPausedTime || 0
@@ -3743,6 +4711,9 @@ function startTickerLoop() {
                 });
             }
         }
+
+        updateCategoryTimerTabTimes();
+        updateActiveTimerBanner();
     }, 1000);
 }
 
@@ -3754,21 +4725,6 @@ async function startTimer() {
             pauseTimer();
         }
         return;
-    }
-
-    // If another main timer is running, warn before pausing it and keeping its progress.
-    if (activeRun && !isViewingActiveRun()) {
-        const runningLabel = getMainTimerRunLabel(activeRun);
-        const targetCategoryLabel = CATEGORY_META[currentCategory]?.label || currentCategory;
-        const targetModeLabel = MODE_NAME_MAP[currentMode] || currentMode;
-        const targetLabel = targetCategoryLabel === targetModeLabel
-            ? targetModeLabel
-            : `${targetCategoryLabel} (${targetModeLabel})`;
-        const confirmed = await requestTimerSwitchConfirmation(runningLabel, targetLabel);
-        if (!confirmed) return;
-        if (activeRun && !isViewingActiveRun()) {
-            pauseActiveRun();
-        }
     }
 
     requestNotificationPermission();
@@ -3828,7 +4784,9 @@ async function startTimer() {
     const startedAtForRun = (currentMode === 'deadline') ? null : (sessionStartedAt || now);
 
     snapshotCurrentCategoryState();
+    const selectedTimer = getSelectedTimer();
     activeRun = {
+        timerId: selectedTimer?.id || null,
         category: currentCategory,
         mode: currentMode,
         expectedEndTime,
@@ -3836,32 +4794,37 @@ async function startTimer() {
         startedAt: startedAtForRun,
         breathPhaseStartTime: null
     };
+    if (selectedTimer) {
+        selectedTimer.run = activeRun;
+        currentTimerId = selectedTimer.id;
+    }
 
     playFeedback('start');
     startTickerLoop();
     saveTimerSessionState();
     updateActiveTimerBanner();
+    updateCategoryTimerTabs();
     updateDisplay();
 }
 
 function handleAutoTransition(updateForeground = true) {
+    const timer = getSelectedTimer();
+    const state = timer && timer.category === 'focus' ? timer.state : categoryStates.focus;
     let nextMode = 'focus';
 
-    if (categoryStates.focus.lastMode === 'focus' || currentMode === 'focus') {
+    if (state.lastMode === 'focus' || currentMode === 'focus') {
         if (focusCount >= longBreakInterval) {
             nextMode = 'long';
             focusCount = 0;
         } else {
             nextMode = 'short';
         }
-    } else {
-        nextMode = 'focus';
     }
 
-    const nextDur = getDefaultDurationForMode(nextMode);
-    categoryStates.focus.lastMode = nextMode;
-    categoryStates.focus.timeLeft = nextDur;
-    categoryStates.focus.currentSessionDuration = nextDur;
+    const nextDur = timer ? getTimerDefaultDuration(timer, nextMode) : getDefaultDurationForMode(nextMode);
+    state.lastMode = nextMode;
+    state.timeLeft = nextDur;
+    state.currentSessionDuration = nextDur;
 
     if (currentCategory === 'focus' && updateForeground) {
         renderModeView(nextMode, { preserveState: true });
@@ -3871,8 +4834,8 @@ function handleAutoTransition(updateForeground = true) {
     if (shouldAutoStart) {
         if (currentCategory === 'focus') {
             startTimer();
-        } else {
-            startBackgroundRun('focus', nextMode);
+        } else if (timer) {
+            startTimerRun(timer, { silent: true });
         }
     }
 
@@ -4359,6 +5322,16 @@ modeBtns.forEach(btn => {
     });
 });
 
+if (categoryTimerTabList) {
+    categoryTimerTabList.addEventListener('click', handleCategoryTimerTabClick);
+    categoryTimerTabList.addEventListener('dblclick', handleCategoryTimerTabDoubleClick);
+}
+if (addCategoryTimerBtn) {
+    addCategoryTimerBtn.addEventListener('click', () => {
+        addCategoryTimer();
+    });
+}
+
 // Active Timers Dashboard entry points and actions
 if (activeTimersBtn) {
     activeTimersBtn.addEventListener('click', openActiveTimersDashboard);
@@ -4400,30 +5373,6 @@ if (guideOpenTimersBtn) {
         openActiveTimersDashboard();
     });
 }
-
-// Timer switch confirmation
-if (timerSwitchConfirm) {
-    timerSwitchConfirm.addEventListener('click', () => resolveTimerSwitchConfirmation(true));
-}
-if (timerSwitchCancel) {
-    timerSwitchCancel.addEventListener('click', () => resolveTimerSwitchConfirmation(false));
-}
-if (closeTimerSwitchX) {
-    closeTimerSwitchX.addEventListener('click', () => resolveTimerSwitchConfirmation(false));
-}
-if (timerSwitchModal) {
-    timerSwitchModal.addEventListener('click', (event) => {
-        if (event.target === timerSwitchModal) {
-            resolveTimerSwitchConfirmation(false);
-        }
-    });
-}
-document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && timerSwitchModal && timerSwitchModal.classList.contains('open')) {
-        event.preventDefault();
-        resolveTimerSwitchConfirmation(false);
-    }
-});
 
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden && currentView === 'timers') {
