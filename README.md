@@ -34,13 +34,13 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Micro-Break**: Quick 1-minute rest timer (v1.15+).
 
 ### 🏃 Sport & Fitness
-- **Interval Training & HIIT Presets**: Customizable work/rest cycles with quick-load preset categories inspired by Simple HIIT Timer:
+- **Interval Training & HIIT Presets (v1.22.0)**: Customizable work/rest cycles with quick-load preset categories inspired by Simple HIIT Timer:
   - **Interval Presets**: `30/30 ×10`, `40/20 ×8`, `15/45 ×10` (Sprints), `60/30 ×10`, `1m/1m ×10`, and `1m/2m ×8` (Running).
   - **Workout Presets**: `45/15 ×10`, `30/30 ×12`, and `50/10 ×10`.
   - **Tabata Presets**: Classic Tabata (`20/10 ×8`, 4m), Double Tabata (`20/10 ×16`, 8m), and Triple Tabata (`20/10 ×24`, 12m).
   - **Full Body Named Workouts**: Four ready-to-run workouts with named exercises per cycle — **5 Min Full Body** (`7 × 30/15`), **7 Min Full Body** (`8 × 35/20`), **10 Min Full Body** (`2 sets × 5 × 40/20 + 40s pause`), and **15 Min Full Body** (`3 sets × 5 × 40/15 + 60s pause`).
   - **Optional Named Work Sessions**: Add, edit, remove, or clear exercise names (e.g., Push-ups, Squats) for each work cycle. Active exercise names appear on the timer stage during Work, with next-exercise previews during Rest and Set Pause.
-- **Sets Timer (Multi-Set Circuits with Pause Between Sets)**: Dedicated **Sets** mode for running repeated blocks of work/rest cycles separated by a configurable recovery pause (e.g., 5× work/rest, then 60s pause, then next set of 5× work/rest). Includes quick set presets, exact total-duration summaries, and timeline markers for each set and pause. Sets and Pause between sets are also editable inside Interval mode.
+- **Sets Timer (Multi-Set Circuits with Pause Between Sets, v1.22.0)**: Dedicated **Sets** mode for running repeated blocks of work/rest cycles separated by a configurable recovery pause (e.g., 5× work/rest, then 60s pause, then next set of 5× work/rest). Includes quick set presets, exact total-duration summaries, and timeline markers for each set and pause. Sets and Pause between sets are also editable inside Interval mode.
 - **Stopwatch**: Count-up timer for open-ended activities (v1.15+).
 
 ### 🍳 Kitchen & Cooking
