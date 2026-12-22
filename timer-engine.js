@@ -123,10 +123,15 @@
             expectedEndTime,
             isOvertime,
             isIntervalRest,
+            intervalPhase,
             currentCycle,
             totalIntervalCycles,
+            currentSet,
+            intervalSets,
+            intervalSetPause,
             intervalWorkTime,
             intervalRestTime,
+            intervalExercises,
             focusCount,
             longBreakInterval,
             modes,
@@ -200,12 +205,17 @@
             } else if (effectiveEndAt) {
                 routineEndAt = effectiveEndAt;
             }
-        } else if (mode === 'interval') {
+        } else if (mode === 'interval' || mode === 'sets') {
             timeline = buildIntervalTimeline({
                 currentCycle,
                 totalIntervalCycles,
+                currentSet,
+                intervalSets,
+                intervalSetPause,
                 intervalWorkTime,
                 intervalRestTime,
+                intervalPhase,
+                intervalExercises,
                 isIntervalRest,
                 status,
                 remainingSeconds
@@ -225,11 +235,18 @@
         }
 
         // Contextual activity label
+        const isIntervalLike = mode === 'interval' || mode === 'sets';
+        const effectivePhase = isIntervalLike
+            ? (intervalPhase || (isIntervalRest ? 'rest' : 'work'))
+            : null;
         let activityLabel = taskTitle || '';
         if (mode === 'turns' && Array.isArray(turnsNames) && turnsNames.length > 0) {
             activityLabel = turnsNames[currentTurnIndex] || '';
         } else if (mode === 'cooking') {
             activityLabel = cookingName || 'Cooking Timer';
+        } else if (isIntervalLike && effectivePhase === 'work' && Array.isArray(intervalExercises) && intervalExercises.length > 0) {
+            const idx = (Math.max(1, currentCycle || 1) - 1) % intervalExercises.length;
+            activityLabel = intervalExercises[idx] || '';
         }
 
         return {
@@ -238,8 +255,8 @@
             status,
             isCountUp,
             isOvertime: Boolean(isOvertime),
-            isWorkPhase: mode === 'interval' ? !isIntervalRest : (mode === 'focus' || mode === 'flowtime'),
-            isRestPhase: mode === 'interval' ? Boolean(isIntervalRest) : (mode === 'short' || mode === 'long'),
+            isWorkPhase: isIntervalLike ? effectivePhase === 'work' : (mode === 'focus' || mode === 'flowtime'),
+            isRestPhase: isIntervalLike ? effectivePhase !== 'work' : (mode === 'short' || mode === 'long'),
             remainingSeconds,
             elapsedSeconds,
             totalSeconds,
@@ -310,48 +327,152 @@
         };
     }
 
+    function getIntervalTotalDuration({ work, rest, cycles, sets = 1, setPause = 0 }) {
+        const safeWork = Math.max(1, Number(work) || 0);
+        const safeRest = Math.max(0, Number(rest) || 0);
+        const safeCycles = Math.max(1, Number(cycles) || 1);
+        const safeSets = Math.max(1, Number(sets) || 1);
+        const safePause = Math.max(0, Number(setPause) || 0);
+        const singleSet = (safeCycles * safeWork) + (Math.max(0, safeCycles - 1) * safeRest);
+        return (safeSets * singleSet) + (Math.max(0, safeSets - 1) * safePause);
+    }
+
     function buildIntervalTimeline({
         currentCycle,
         totalIntervalCycles,
+        currentSet,
+        intervalSets,
+        intervalSetPause,
         intervalWorkTime,
         intervalRestTime,
+        intervalPhase,
+        intervalExercises,
         isIntervalRest,
         status
     }) {
-        const total = Math.max(1, totalIntervalCycles || 8);
-        const safeCycle = Math.min(total, Math.max(1, currentCycle || 1));
+        const totalCycles = Math.max(1, totalIntervalCycles || 8);
+        const totalSets = Math.max(1, intervalSets || 1);
+        const safeCycle = Math.min(totalCycles, Math.max(1, currentCycle || 1));
+        const safeSet = Math.min(totalSets, Math.max(1, currentSet || 1));
+        const work = Math.max(1, Number(intervalWorkTime) || 40);
+        const rest = Math.max(0, Number(intervalRestTime) || 0);
+        const setPause = Math.max(0, Number(intervalSetPause) || 0);
+        const phase = intervalPhase || (isIntervalRest ? 'rest' : 'work');
+        const exercises = Array.isArray(intervalExercises) ? intervalExercises : [];
 
-        // Keep compact visual nodes (up to 16 round markers or cycle steps)
+        const getExName = (cycleNum) => {
+            if (exercises.length === 0) return null;
+            return exercises[(cycleNum - 1) % exercises.length] || null;
+        };
+
         const items = [];
-        for (let c = 1; c <= total; c++) {
-            let state = 'upcoming';
-            if (c < safeCycle) state = 'completed';
-            else if (c === safeCycle) state = status === 'completed' ? 'completed' : 'current';
-            items.push({
-                label: `R${c}`,
-                type: c === safeCycle && isIntervalRest ? 'rest' : 'work',
-                durationMins: null,
-                durationSeconds: intervalWorkTime + intervalRestTime,
-                state
-            });
+        let activeIndex = 0;
+
+        for (let s = 1; s <= totalSets; s++) {
+            for (let c = 1; c <= totalCycles; c++) {
+                const exName = getExName(c);
+                const prefix = totalSets > 1 ? `S${s}·` : '';
+                const label = exName ? (totalSets > 1 ? `S${s} ${exName}` : exName) : `${prefix}R${c}`;
+                const isCurrentSlot = s === safeSet && c === safeCycle && phase !== 'set_pause';
+                let state = 'upcoming';
+                if (s < safeSet || (s === safeSet && c < safeCycle)) {
+                    state = 'completed';
+                } else if (isCurrentSlot) {
+                    state = status === 'completed' ? 'completed' : 'current';
+                    activeIndex = items.length;
+                }
+                items.push({
+                    label,
+                    type: isCurrentSlot && phase === 'rest' ? 'rest' : 'work',
+                    durationMins: null,
+                    durationSeconds: work + (c < totalCycles ? rest : 0),
+                    state
+                });
+            }
+            if (s < totalSets && setPause > 0) {
+                const isCurrentPause = s === safeSet && phase === 'set_pause';
+                let state = 'upcoming';
+                if (s < safeSet) state = 'completed';
+                else if (isCurrentPause) {
+                    state = status === 'completed' ? 'completed' : 'current';
+                    activeIndex = items.length;
+                }
+                items.push({
+                    label: `Pause ${setPause}s`,
+                    type: 'rest',
+                    durationMins: null,
+                    durationSeconds: setPause,
+                    state
+                });
+            }
         }
 
-        const remainingFullCycles = Math.max(0, total - safeCycle);
-        const currentPhaseFollowupRest = isIntervalRest ? 0 : intervalRestTime;
-        const remainingAfterCurrent = currentPhaseFollowupRest + (remainingFullCycles * (intervalWorkTime + intervalRestTime));
+        // Exact remaining time after the currently running phase completes (no trailing rest after final work)
+        const remainingCyclesInCurrentSet = Math.max(0, totalCycles - safeCycle);
+        const remainingSetsAfterCurrent = Math.max(0, totalSets - safeSet);
+        const singleSetDuration = (totalCycles * work) + (Math.max(0, totalCycles - 1) * rest);
+
+        let remainingAfterCurrent = 0;
+        if (phase === 'work') {
+            if (safeCycle < totalCycles) {
+                remainingAfterCurrent += rest; // rest right after this work
+                remainingAfterCurrent += Math.max(0, remainingCyclesInCurrentSet - 1) * (rest + work) + work;
+            }
+            if (remainingSetsAfterCurrent > 0) {
+                remainingAfterCurrent += setPause;
+                remainingAfterCurrent += remainingSetsAfterCurrent * singleSetDuration;
+                remainingAfterCurrent += Math.max(0, remainingSetsAfterCurrent - 1) * setPause;
+            }
+        } else if (phase === 'rest') {
+            remainingAfterCurrent += remainingCyclesInCurrentSet * work;
+            remainingAfterCurrent += Math.max(0, remainingCyclesInCurrentSet - 1) * rest;
+            if (remainingSetsAfterCurrent > 0) {
+                remainingAfterCurrent += setPause;
+                remainingAfterCurrent += remainingSetsAfterCurrent * singleSetDuration;
+                remainingAfterCurrent += Math.max(0, remainingSetsAfterCurrent - 1) * setPause;
+            }
+        } else if (phase === 'set_pause') {
+            remainingAfterCurrent += remainingSetsAfterCurrent * singleSetDuration;
+            remainingAfterCurrent += Math.max(0, remainingSetsAfterCurrent - 1) * setPause;
+        }
 
         let nextLabel = '';
-        if (!isIntervalRest) {
-            nextLabel = `Next: Rest (${intervalRestTime}s)`;
-        } else if (safeCycle < total) {
-            nextLabel = `Next: Round ${safeCycle + 1} (${intervalWorkTime}s)`;
-        } else {
-            nextLabel = 'Final Rest';
+        if (phase === 'work') {
+            if (safeCycle < totalCycles) {
+                if (rest > 0) {
+                    const nextEx = getExName(safeCycle + 1);
+                    nextLabel = nextEx ? `Next: Rest · then ${nextEx}` : `Next: Rest (${rest}s)`;
+                } else {
+                    const nextEx = getExName(safeCycle + 1);
+                    nextLabel = nextEx ? `Next: ${nextEx} (${work}s)` : `Next: Round ${safeCycle + 1} (${work}s)`;
+                }
+            } else if (safeSet < totalSets) {
+                if (setPause > 0) {
+                    nextLabel = `Next: Set Pause (${setPause}s)`;
+                } else {
+                    const nextEx = getExName(1);
+                    nextLabel = nextEx ? `Next: Set ${safeSet + 1} · ${nextEx}` : `Next: Set ${safeSet + 1}`;
+                }
+            } else {
+                nextLabel = 'Final Round';
+            }
+        } else if (phase === 'rest') {
+            if (safeCycle < totalCycles) {
+                const nextEx = getExName(safeCycle + 1);
+                nextLabel = nextEx ? `Next: ${nextEx} (${work}s)` : `Next: Round ${safeCycle + 1} (${work}s)`;
+            } else if (safeSet < totalSets) {
+                nextLabel = setPause > 0 ? `Next: Set Pause (${setPause}s)` : `Next: Set ${safeSet + 1}`;
+            } else {
+                nextLabel = 'Final Rest';
+            }
+        } else if (phase === 'set_pause') {
+            const nextEx = getExName(1);
+            nextLabel = nextEx ? `Next: Set ${safeSet + 1} · ${nextEx}` : `Next: Set ${safeSet + 1} (${work}s)`;
         }
 
         return {
             items,
-            activeIndex: safeCycle - 1,
+            activeIndex,
             nextLabel,
             remainingRoutineAfterCurrentSeconds: remainingAfterCurrent
         };
@@ -365,6 +486,7 @@
         cloneDisplayPrefs,
         resolveVisualisation,
         formatClockTime,
+        getIntervalTotalDuration,
         buildTimerViewModel
     };
 })(window);

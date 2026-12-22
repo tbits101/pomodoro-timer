@@ -8,7 +8,7 @@ const DEFAULT_MODES = {
 const CATEGORY_META = {
     focus: { label: 'Focus', subtitle: 'Deep work, structured breaks & task queue' },
     health: { label: 'Health', subtitle: 'Guided breathing, grounding & micro-recovery' },
-    sport: { label: 'Sport', subtitle: 'Interval training & elapsed stopwatch' },
+    sport: { label: 'Sport', subtitle: 'HIIT presets, multi-set circuits & stopwatch' },
     kitchen: { label: 'Kitchen', subtitle: 'Multi-dish timers & grill presets' },
     utility: { label: 'Utility', subtitle: 'General countdown & target deadlines' },
     family: { label: 'Family', subtitle: 'Turn sharing & overtime tracking' }
@@ -17,7 +17,7 @@ const CATEGORY_META = {
 const MODE_TO_CATEGORY = {
     focus: 'focus', flowtime: 'focus', short: 'focus', long: 'focus',
     breath: 'health', grounding: 'health', microbreak: 'health',
-    interval: 'sport', stopwatch: 'sport',
+    interval: 'sport', sets: 'sport', stopwatch: 'sport',
     multi: 'kitchen', grill: 'kitchen', cooking: 'kitchen',
     countdown: 'utility', deadline: 'utility',
     turns: 'family'
@@ -32,6 +32,7 @@ const MODE_NAME_MAP = {
     grounding: 'Grounding',
     microbreak: 'Micro-Break',
     interval: 'Interval',
+    sets: 'Sets',
     stopwatch: 'Stopwatch',
     multi: 'Kitchen',
     grill: 'Grill Master',
@@ -41,6 +42,10 @@ const MODE_NAME_MAP = {
     turns: 'Sharing Turns',
     routine: 'Routine'
 };
+
+function isIntervalMode(mode) {
+    return mode === 'interval' || mode === 'sets';
+}
 
 const EDITABLE_TIME_MODES = new Set(['focus', 'short', 'long', 'countdown', 'cooking', 'microbreak', 'turns']);
 
@@ -103,7 +108,7 @@ let activeRun = null;
 const categoryStates = {
     focus: { lastMode: 'focus', timeLeft: 25 * 60, currentSessionDuration: 25 * 60, elapsedFlowtime: 0, sessionInterruptions: 0, sessionPausedTime: 0, pauseStartTime: null, sessionStartedAt: null },
     health: { lastMode: 'breath', timeLeft: 60, currentSessionDuration: 60, breathSession: 'micro', breathPhaseIndex: 0, breathTimeInPhase: 0, groundingStepIndex: -1, sessionStartedAt: null },
-    sport: { lastMode: 'interval', timeLeft: 40, currentSessionDuration: 40, currentCycle: 1, isIntervalRest: false, sessionStartedAt: null },
+    sport: { lastMode: 'interval', timeLeft: 40, currentSessionDuration: 40, currentCycle: 1, currentSet: 1, intervalPhase: 'work', isIntervalRest: false, intervalSets: 1, intervalSetPause: 60, intervalExercises: [], activeSportPresetId: null, sessionStartedAt: null },
     kitchen: { lastMode: 'multi', timeLeft: 0, currentSessionDuration: 0, sessionStartedAt: null },
     utility: { lastMode: 'countdown', timeLeft: 10 * 60, currentSessionDuration: 10 * 60, countdownPresetMins: 10, sessionStartedAt: null },
     family: { lastMode: 'turns', timeLeft: 10 * 60, currentSessionDuration: 10 * 60, isOvertime: false, sessionStartedAt: null }
@@ -146,11 +151,17 @@ function createDefaultTimerState(category, lastMode = null) {
         breathPhaseIndex: seeded.breathPhaseIndex || 0,
         breathTimeInPhase: seeded.breathTimeInPhase || 0,
         groundingStepIndex: seeded.groundingStepIndex ?? -1,
-        intervalWorkTime: seeded.intervalWorkTime || intervalWorkTime,
-        intervalRestTime: seeded.intervalRestTime || intervalRestTime,
-        totalIntervalCycles: seeded.totalIntervalCycles || totalIntervalCycles,
+        intervalWorkTime: seeded.intervalWorkTime ?? intervalWorkTime,
+        intervalRestTime: seeded.intervalRestTime ?? intervalRestTime,
+        totalIntervalCycles: seeded.totalIntervalCycles ?? totalIntervalCycles,
+        intervalSets: seeded.intervalSets ?? intervalSets,
+        intervalSetPause: seeded.intervalSetPause ?? intervalSetPause,
         currentCycle: seeded.currentCycle || 1,
+        currentSet: seeded.currentSet || 1,
+        intervalPhase: seeded.intervalPhase || (seeded.isIntervalRest ? 'rest' : 'work'),
         isIntervalRest: Boolean(seeded.isIntervalRest),
+        intervalExercises: Array.isArray(seeded.intervalExercises) ? [...seeded.intervalExercises] : [],
+        activeSportPresetId: seeded.activeSportPresetId || null,
         countdownPresetMins: seeded.countdownPresetMins || countdownPresetMins,
         deadlineTarget: seeded.deadlineTarget ?? null,
         isOvertime: Boolean(seeded.isOvertime),
@@ -166,6 +177,7 @@ function defaultTimerName(category, mode) {
     if (category === 'focus' && mode === 'focus') return 'Focus';
     if (category === 'health' && mode === 'breath') return 'Breathing';
     if (category === 'sport' && mode === 'interval') return 'Interval';
+    if (category === 'sport' && mode === 'sets') return 'Sets';
     if (category === 'utility' && mode === 'countdown') return 'Countdown';
     if (category === 'family') return 'Sharing Turns';
     if (category === 'kitchen') return 'Cook Timer';
@@ -283,7 +295,7 @@ function getTimerDefaultDuration(timer, mode = getTimerMode(timer)) {
     }
     if (mode === 'grounding') return 5 * 60;
     if (mode === 'microbreak') return 60;
-    if (mode === 'interval') return state.intervalWorkTime || intervalWorkTime;
+    if (isIntervalMode(mode)) return state.intervalWorkTime || intervalWorkTime;
     if (mode === 'countdown') return (state.countdownPresetMins || countdownPresetMins) * 60;
     if (mode === 'cooking') return (state.cookingDurationMins || cookingDurationMins) * 60;
     if (mode === 'turns') return (state.turnDuration || turnDuration) * 60;
@@ -338,7 +350,13 @@ function getTimerDisplayName(timer) {
     if (mode === 'turns' && Array.isArray(turnsNames) && turnsNames.length > 0) {
         return turnsNames[state.currentTurnIndex || 0] || timer.name;
     }
-    if (mode === 'interval' && state.isIntervalRest) return `${timer.name} · Rest`;
+    if (isIntervalMode(mode)) {
+        const phase = getIntervalPhase(state);
+        if (phase === 'set_pause') return `${timer.name} · Set Pause`;
+        if (phase === 'rest') return `${timer.name} · Rest`;
+        const ex = getIntervalExerciseName(state);
+        if (ex) return `${timer.name} · ${ex}`;
+    }
     return timer.name || MODE_NAME_MAP[mode] || 'Timer';
 }
 
@@ -419,12 +437,113 @@ let breathPhaseIndex = 0;
 let breathTimeInPhase = 0;
 let breathPhaseStartTime = null;
 
-// Sport Interval State
+// Sport Interval & Multi-Set State
 let intervalWorkTime = 40;
 let intervalRestTime = 20;
 let totalIntervalCycles = 8;
+let intervalSets = 1;
+let intervalSetPause = 60;
 let currentCycle = 1;
+let currentSet = 1;
+let intervalPhase = 'work'; // 'work' | 'rest' | 'set_pause'
 let isIntervalRest = false;
+let intervalExercises = [];
+let activeSportPresetGroup = 'interval';
+let activeSportPresetId = null;
+
+const SPORT_PRESETS = {
+    interval: [
+        { id: 'int-30-30-10', label: '30 / 30', badge: 'Beginner', work: 30, rest: 30, cycles: 10, sets: 1, setPause: 0, exercises: [] },
+        { id: 'int-40-20-8', label: '40 / 20', badge: 'Classic', work: 40, rest: 20, cycles: 8, sets: 1, setPause: 0, exercises: [] },
+        { id: 'int-15-45-10', label: '15 / 45', badge: 'Sprints', work: 15, rest: 45, cycles: 10, sets: 1, setPause: 0, exercises: [] },
+        { id: 'int-60-30-10', label: '60 / 30', badge: 'Conditioning', work: 60, rest: 30, cycles: 10, sets: 1, setPause: 0, exercises: [] },
+        { id: 'int-60-60-10', label: '1m / 1m', badge: 'Endurance', work: 60, rest: 60, cycles: 10, sets: 1, setPause: 0, exercises: [] },
+        { id: 'int-60-120-8', label: '1m / 2m', badge: 'Running', work: 60, rest: 120, cycles: 8, sets: 1, setPause: 0, exercises: [] }
+    ],
+    workout: [
+        { id: 'wo-45-15-10', label: '45 / 15 ×10', badge: 'Bootcamp', work: 45, rest: 15, cycles: 10, sets: 1, setPause: 0, exercises: [] },
+        { id: 'wo-30-30-12', label: '30 / 30 ×12', badge: 'Balanced', work: 30, rest: 30, cycles: 12, sets: 1, setPause: 0, exercises: [] },
+        { id: 'wo-50-10-10', label: '50 / 10 ×10', badge: 'Intense', work: 50, rest: 10, cycles: 10, sets: 1, setPause: 0, exercises: [] }
+    ],
+    tabata: [
+        { id: 'tab-8', label: 'Classic Tabata', badge: '4 min', work: 20, rest: 10, cycles: 8, sets: 1, setPause: 0, exercises: [] },
+        { id: 'tab-16', label: 'Double Tabata', badge: '8 min', work: 20, rest: 10, cycles: 16, sets: 1, setPause: 0, exercises: [] },
+        { id: 'tab-24', label: 'Triple Tabata', badge: '12 min', work: 20, rest: 10, cycles: 24, sets: 1, setPause: 0, exercises: [] }
+    ],
+    fullbody: [
+        {
+            id: 'fb-5m',
+            label: '5 Min Full Body',
+            badge: '5 min',
+            work: 30, rest: 15, cycles: 7, sets: 1, setPause: 0,
+            exercises: ['Jumping Jacks', 'Push-ups', 'Bodyweight Squats', 'Alternating Lunges', 'Plank Hold', 'Mountain Climbers', 'Glute Bridges']
+        },
+        {
+            id: 'fb-7m',
+            label: '7 Min Full Body',
+            badge: '7 min',
+            work: 35, rest: 20, cycles: 8, sets: 1, setPause: 0,
+            exercises: ['Jumping Jacks', 'Push-ups', 'Bodyweight Squats', 'Reverse Lunges', 'Plank Hold', 'Tricep Dips', 'High Knees', 'Burpees']
+        },
+        {
+            id: 'fb-10m',
+            label: '10 Min Full Body',
+            badge: '10 min',
+            work: 40, rest: 20, cycles: 5, sets: 2, setPause: 40,
+            exercises: ['Push-ups', 'Bodyweight Squats', 'Plank Hold', 'Alternating Lunges', 'Mountain Climbers']
+        },
+        {
+            id: 'fb-15m',
+            label: '15 Min Full Body',
+            badge: '15 min',
+            work: 40, rest: 15, cycles: 5, sets: 3, setPause: 60,
+            exercises: ['Push-ups', 'Bodyweight Squats', 'Alternating Lunges', 'Plank Hold', 'Burpees']
+        }
+    ],
+    sets: [
+        { id: 'sets-5-30-15-60', label: '5× 30/15 · 3 Sets', badge: '60s pause', work: 30, rest: 15, cycles: 5, sets: 3, setPause: 60, exercises: [] },
+        { id: 'sets-5-40-20-60', label: '5× 40/20 · 3 Sets', badge: '60s pause', work: 40, rest: 20, cycles: 5, sets: 3, setPause: 60, exercises: [] },
+        { id: 'sets-5-20-10-45', label: '5× 20/10 · 4 Sets', badge: '45s pause', work: 20, rest: 10, cycles: 5, sets: 4, setPause: 45, exercises: [] },
+        { id: 'sets-4-45-15-90', label: '4× 45/15 · 3 Sets', badge: '90s pause', work: 45, rest: 15, cycles: 4, sets: 3, setPause: 90, exercises: [] }
+    ]
+};
+
+function getIntervalPhase(state) {
+    if (!state) return 'work';
+    if (state.intervalPhase === 'work' || state.intervalPhase === 'rest' || state.intervalPhase === 'set_pause') {
+        return state.intervalPhase;
+    }
+    return state.isIntervalRest ? 'rest' : 'work';
+}
+
+function getIntervalExerciseName(state, cycleOverride = null) {
+    const list = Array.isArray(state?.intervalExercises) ? state.intervalExercises : [];
+    if (list.length === 0) return '';
+    const cycle = Math.max(1, cycleOverride ?? state?.currentCycle ?? 1);
+    return list[(cycle - 1) % list.length] || '';
+}
+
+function calcIntervalTotalSeconds(config) {
+    if (window.TimerEngine && typeof window.TimerEngine.getIntervalTotalDuration === 'function') {
+        return window.TimerEngine.getIntervalTotalDuration(config);
+    }
+    const work = Math.max(1, Number(config.work) || 0);
+    const rest = Math.max(0, Number(config.rest) || 0);
+    const cycles = Math.max(1, Number(config.cycles) || 1);
+    const sets = Math.max(1, Number(config.sets) || 1);
+    const setPause = Math.max(0, Number(config.setPause) || 0);
+    const singleSet = (cycles * work) + (Math.max(0, cycles - 1) * rest);
+    return (sets * singleSet) + (Math.max(0, sets - 1) * setPause);
+}
+
+function formatCompactDuration(totalSeconds) {
+    const sec = Math.max(0, Math.round(totalSeconds));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    if (m === 0) return `${s}s`;
+    if (s === 0) return `${m}m`;
+    return `${m}m ${s}s`;
+}
 
 // Grounding State
 const GROUNDING_STEPS = [
@@ -1125,7 +1244,9 @@ function buildRoutineStepTimerState(step, elapsedSeconds = 0) {
     state.deadlineTarget = null;
     state.isOvertime = false;
     state.isIntervalRest = false;
+    state.intervalPhase = 'work';
     state.currentCycle = 1;
+    state.currentSet = 1;
     state.breathPhaseIndex = 0;
     state.breathTimeInPhase = 0;
     state.groundingStepIndex = 0;
@@ -1138,12 +1259,17 @@ function buildRoutineStepTimerState(step, elapsedSeconds = 0) {
         state.cookingDurationMins = Math.max(1, Math.ceil(planned / 60));
     } else if (mode === 'turns') {
         state.turnDuration = Math.max(1, Math.ceil(planned / 60));
-    } else if (mode === 'interval') {
+    } else if (isIntervalMode(mode)) {
         state.intervalWorkTime = planned;
         state.intervalRestTime = 0;
         state.totalIntervalCycles = 1;
+        state.intervalSets = 1;
+        state.intervalSetPause = 0;
         state.currentCycle = 1;
+        state.currentSet = 1;
+        state.intervalPhase = 'work';
         state.isIntervalRest = false;
+        state.intervalExercises = [];
     } else if (mode === 'breath') {
         state.breathSession = step.config?.breathSession || 'micro';
     }
@@ -2194,8 +2320,10 @@ function completeBackgroundTimer(timer, now = Date.now()) {
         state.timeLeft = getTimerDefaultDuration(timer, 'focus');
         state.currentSessionDuration = state.timeLeft;
         persistSessionSettings();
-    } else if (mode === 'interval') {
+    } else if (isIntervalMode(mode)) {
         state.currentCycle = 1;
+        state.currentSet = 1;
+        state.intervalPhase = 'work';
         state.isIntervalRest = false;
         state.timeLeft = state.intervalWorkTime || intervalWorkTime;
         state.currentSessionDuration = state.timeLeft;
@@ -2471,10 +2599,25 @@ const addGrillTimerBtn = document.getElementById('add-grill-timer-btn');
 const emojiPresetBtns = document.querySelectorAll('.emoji-preset-btn');
 
 // Sport Elements
+const sportPresets = document.getElementById('sport-presets');
+const sportPresetTabs = document.querySelectorAll('[data-sport-group]');
+const sportPresetsGrid = document.getElementById('sport-presets-grid');
+const intervalExerciseDisplay = document.getElementById('interval-exercise-display');
 const intervalOptions = document.getElementById('interval-options');
+const intervalTotalSummary = document.getElementById('interval-total-summary');
+const intervalCyclesLabel = document.getElementById('interval-cycles-label');
 const intervalWorkInput = document.getElementById('interval-work');
 const intervalRestInput = document.getElementById('interval-rest');
 const intervalCyclesInput = document.getElementById('interval-cycles');
+const intervalSetsRow = document.getElementById('interval-sets-row');
+const intervalSetsInput = document.getElementById('interval-sets');
+const intervalSetPauseInput = document.getElementById('interval-set-pause');
+const intervalExercisesDetails = document.getElementById('interval-exercises-details');
+const intervalExercisesCount = document.getElementById('interval-exercises-count');
+const intervalExerciseInput = document.getElementById('interval-exercise-input');
+const addIntervalExerciseBtn = document.getElementById('add-interval-exercise-btn');
+const intervalExercisesList = document.getElementById('interval-exercises-list');
+const clearIntervalExercisesBtn = document.getElementById('clear-interval-exercises-btn');
 
 // Utility Elements
 const countdownPresets = document.getElementById('countdown-presets');
@@ -2513,7 +2656,7 @@ function getDefaultDurationForMode(mode) {
     if (mode === 'breath') return BREATH_SESSIONS[currentBreathSession].duration * 60;
     if (mode === 'grounding') return 5 * 60;
     if (mode === 'microbreak') return 60;
-    if (mode === 'interval') return intervalWorkTime;
+    if (isIntervalMode(mode)) return intervalWorkTime;
     if (mode === 'stopwatch') return 0;
     if (mode === 'countdown') return countdownPresetMins * 60;
     if (mode === 'cooking') return cookingDurationMins * 60;
@@ -2542,7 +2685,9 @@ function snapshotCurrentCategoryState() {
         state.groundingStepIndex = groundingStepIndex;
     } else if (currentCategory === 'sport') {
         state.currentCycle = currentCycle;
-        state.isIntervalRest = isIntervalRest;
+        state.currentSet = currentSet;
+        state.intervalPhase = intervalPhase;
+        state.isIntervalRest = intervalPhase !== 'work';
     } else if (currentCategory === 'utility') {
         state.countdownPresetMins = countdownPresetMins;
     } else if (currentCategory === 'family') {
@@ -2553,6 +2698,10 @@ function snapshotCurrentCategoryState() {
     state.intervalWorkTime = intervalWorkTime;
     state.intervalRestTime = intervalRestTime;
     state.totalIntervalCycles = totalIntervalCycles;
+    state.intervalSets = intervalSets;
+    state.intervalSetPause = intervalSetPause;
+    state.intervalExercises = Array.isArray(intervalExercises) ? [...intervalExercises] : [];
+    state.activeSportPresetId = activeSportPresetId;
     state.deadlineTarget = deadlineTarget;
     state.currentTurnIndex = currentTurnIndex;
     state.turnDuration = turnDuration;
@@ -2594,7 +2743,9 @@ function applyCategoryState(category, mode) {
         groundingStepIndex = state.groundingStepIndex ?? -1;
     } else if (category === 'sport') {
         currentCycle = state.currentCycle ?? 1;
-        isIntervalRest = state.isIntervalRest ?? false;
+        currentSet = state.currentSet ?? 1;
+        intervalPhase = getIntervalPhase(state);
+        isIntervalRest = intervalPhase !== 'work';
     } else if (category === 'utility') {
         countdownPresetMins = state.countdownPresetMins ?? 10;
     } else if (category === 'family') {
@@ -2605,6 +2756,10 @@ function applyCategoryState(category, mode) {
     intervalWorkTime = state.intervalWorkTime ?? intervalWorkTime;
     intervalRestTime = state.intervalRestTime ?? intervalRestTime;
     totalIntervalCycles = state.totalIntervalCycles ?? totalIntervalCycles;
+    intervalSets = Math.max(1, state.intervalSets ?? intervalSets);
+    intervalSetPause = Math.max(0, state.intervalSetPause ?? intervalSetPause);
+    intervalExercises = Array.isArray(state.intervalExercises) ? [...state.intervalExercises] : [];
+    activeSportPresetId = state.activeSportPresetId ?? null;
     deadlineTarget = state.deadlineTarget ?? null;
     currentTurnIndex = state.currentTurnIndex ?? 0;
     cookingName = state.cookingName ?? cookingName;
@@ -2617,6 +2772,12 @@ function syncTimerSettingsControls() {
     if (intervalWorkInput) intervalWorkInput.value = intervalWorkTime;
     if (intervalRestInput) intervalRestInput.value = intervalRestTime;
     if (intervalCyclesInput) intervalCyclesInput.value = totalIntervalCycles;
+    if (intervalSetsInput) intervalSetsInput.value = intervalSets;
+    if (intervalSetPauseInput) intervalSetPauseInput.value = intervalSetPause;
+    if (intervalCyclesLabel) intervalCyclesLabel.textContent = (currentMode === 'sets' || intervalSets > 1) ? 'Cycles / Set' : 'Cycles';
+    updateIntervalSummary();
+    renderIntervalExercisesList();
+    renderSportPresets();
     if (turnDurationInput) turnDurationInput.value = turnDuration;
     if (cookingNameInput) cookingNameInput.value = cookingName;
 
@@ -2965,8 +3126,13 @@ function getMainTimerDisplayName(category, mode, state = null) {
     if (mode === 'cooking') {
         return cookingName || 'Cooking Timer';
     }
-    if (mode === 'interval') {
-        return state && state.isIntervalRest ? 'Interval Rest' : 'Interval Work';
+    if (isIntervalMode(mode)) {
+        const phase = getIntervalPhase(state);
+        if (phase === 'set_pause') return 'Set Pause';
+        if (phase === 'rest') return mode === 'sets' ? 'Set Rest' : 'Interval Rest';
+        const ex = getIntervalExerciseName(state);
+        if (ex) return ex;
+        return mode === 'sets' ? 'Set Work' : 'Interval Work';
     }
     return MODE_NAME_MAP[mode] || 'Timer';
 }
@@ -3519,6 +3685,8 @@ function resetMainTimerFromDashboard(timer) {
 
     if (timer.category === 'sport') {
         state.currentCycle = 1;
+        state.currentSet = 1;
+        state.intervalPhase = 'work';
         state.isIntervalRest = false;
     }
     if (mode === 'breath') {
@@ -3998,19 +4166,106 @@ function init() {
         });
     });
 
-    // Sport Interval Listeners
-    [intervalWorkInput, intervalRestInput, intervalCyclesInput].forEach(input => {
+    // Sport Interval & Multi-Set Listeners
+    [intervalWorkInput, intervalRestInput, intervalCyclesInput, intervalSetsInput, intervalSetPauseInput].forEach(input => {
         if (input) input.addEventListener('input', () => {
-            intervalWorkTime = parseInt(intervalWorkInput.value) || 40;
-            intervalRestTime = parseInt(intervalRestInput.value) || 20;
-            totalIntervalCycles = parseInt(intervalCyclesInput.value) || 8;
-            if (currentMode === 'interval' && !isRunning) {
+            readIntervalInputs();
+            activeSportPresetId = null;
+            if (intervalCyclesLabel) intervalCyclesLabel.textContent = (currentMode === 'sets' || intervalSets > 1) ? 'Cycles / Set' : 'Cycles';
+            if (isIntervalMode(currentMode) && !isRunning) {
+                currentCycle = 1;
+                currentSet = 1;
+                intervalPhase = 'work';
+                isIntervalRest = false;
                 timeLeft = intervalWorkTime;
                 currentSessionDuration = intervalWorkTime;
-                updateDisplay();
             }
+            updateIntervalSummary();
+            renderSportPresets();
+            snapshotCurrentCategoryState();
+            saveTimerSessionState();
+            if (isIntervalMode(currentMode)) updateDisplay();
         });
     });
+
+    sportPresetTabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+            const group = tab.dataset.sportGroup;
+            if (!group || !SPORT_PRESETS[group]) return;
+            activeSportPresetGroup = group;
+            renderSportPresets();
+        });
+    });
+
+    if (sportPresetsGrid) {
+        sportPresetsGrid.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-sport-preset-id]');
+            if (!btn) return;
+            applySportPreset(btn.dataset.sportPresetId);
+        });
+    }
+
+    if (addIntervalExerciseBtn && intervalExerciseInput) {
+        const addExercise = () => {
+            const name = intervalExerciseInput.value.trim();
+            if (!name) return;
+            intervalExercises.push(name);
+            intervalExerciseInput.value = '';
+            activeSportPresetId = null;
+            renderIntervalExercisesList();
+            renderSportPresets();
+            snapshotCurrentCategoryState();
+            saveTimerSessionState();
+            updateDisplay();
+            intervalExerciseInput.focus();
+        };
+        addIntervalExerciseBtn.addEventListener('click', addExercise);
+        intervalExerciseInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                addExercise();
+            }
+        });
+    }
+
+    if (intervalExercisesList) {
+        intervalExercisesList.addEventListener('input', (e) => {
+            const input = e.target.closest('[data-exercise-index]');
+            if (!input) return;
+            const idx = parseInt(input.dataset.exerciseIndex, 10);
+            if (!Number.isInteger(idx) || idx < 0 || idx >= intervalExercises.length) return;
+            intervalExercises[idx] = input.value;
+            activeSportPresetId = null;
+            snapshotCurrentCategoryState();
+            saveTimerSessionState();
+            updateDisplay();
+        });
+        intervalExercisesList.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-remove-exercise]');
+            if (!btn) return;
+            const idx = parseInt(btn.dataset.removeExercise, 10);
+            if (!Number.isInteger(idx) || idx < 0 || idx >= intervalExercises.length) return;
+            intervalExercises.splice(idx, 1);
+            activeSportPresetId = null;
+            renderIntervalExercisesList();
+            renderSportPresets();
+            snapshotCurrentCategoryState();
+            saveTimerSessionState();
+            updateDisplay();
+        });
+    }
+
+    if (clearIntervalExercisesBtn) {
+        clearIntervalExercisesBtn.addEventListener('click', () => {
+            intervalExercises = [];
+            activeSportPresetId = null;
+            renderIntervalExercisesList();
+            renderSportPresets();
+            snapshotCurrentCategoryState();
+            saveTimerSessionState();
+            updateDisplay();
+        });
+    }
 
     // Utility Countdown Preset Chips
     countdownPresetChips.forEach(chip => {
@@ -4226,10 +4481,15 @@ function buildTimerViewModelForDisplay() {
         expectedEndTime: getExpectedEndTimestamp(),
         isOvertime: currentMode === 'turns' && isOvertime,
         isIntervalRest,
+        intervalPhase,
         currentCycle,
         totalIntervalCycles,
+        currentSet,
+        intervalSets,
+        intervalSetPause,
         intervalWorkTime,
         intervalRestTime,
+        intervalExercises,
         focusCount,
         longBreakInterval,
         modes,
@@ -4316,9 +4576,18 @@ function buildStageActivityLabel(viewModel) {
     if (currentMode === 'focus' && viewModel.activityLabel) {
         return viewModel.activityLabel;
     }
-    if (currentMode === 'interval') {
-        const phase = isIntervalRest ? 'Rest' : 'Work';
-        return `Round ${currentCycle} of ${totalIntervalCycles} · ${phase}`;
+    if (isIntervalMode(currentMode)) {
+        const phase = intervalPhase || (isIntervalRest ? 'rest' : 'work');
+        const setPrefix = intervalSets > 1 ? `Set ${currentSet}/${intervalSets} · ` : '';
+        if (phase === 'set_pause') {
+            return `Set ${currentSet} of ${intervalSets} Complete · Pause`;
+        }
+        if (phase === 'work') {
+            const ex = getIntervalExerciseName({ intervalExercises, currentCycle });
+            if (ex) return `${setPrefix}Round ${currentCycle}/${totalIntervalCycles} · ${ex}`;
+        }
+        const phaseLabel = phase === 'rest' ? 'Rest' : 'Work';
+        return `${setPrefix}Round ${currentCycle} of ${totalIntervalCycles} · ${phaseLabel}`;
     }
     if (currentMode === 'breath' && breathInstruction && !breathInstruction.classList.contains('hidden')) {
         return `Breathing · ${MODE_NAME_MAP[currentMode] || 'Breathing'}`;
@@ -4372,7 +4641,7 @@ function updateTimerControls(status) {
         startBtn.setAttribute('aria-label', 'Start timer');
     }
 
-    const supportsSkip = ['focus', 'short', 'long', 'interval'].includes(currentMode);
+    const supportsSkip = ['focus', 'short', 'long', 'interval', 'sets'].includes(currentMode);
     if (skipBtn) skipBtn.classList.toggle('hidden', !supportsSkip);
 
     const supportsAdjust = !['flowtime', 'stopwatch', 'deadline', 'multi', 'grill'].includes(currentMode);
@@ -4836,9 +5105,11 @@ function skipCurrentSession() {
         return;
     }
 
-    if (currentMode === 'interval') {
+    if (isIntervalMode(currentMode)) {
         timeLeft = 0;
-        handleIntervalTick(Date.now());
+        handleIntervalTick(Date.now(), true);
+        snapshotCurrentCategoryState();
+        saveTimerSessionState();
         updateDisplay();
     }
 }
@@ -4957,15 +5228,59 @@ function updateDisplay() {
         setProgress(percent, circle, circumference);
     }
 
-    // Update Session Counter
+    // Update Session Counter & Interval Exercise Label
+    if (intervalExerciseDisplay) {
+        if (isIntervalMode(currentMode)) {
+            const phase = intervalPhase || (isIntervalRest ? 'rest' : 'work');
+            const ex = getIntervalExerciseName({ intervalExercises, currentCycle });
+            const nextCycle = currentCycle < totalIntervalCycles ? currentCycle + 1 : 1;
+            const nextEx = getIntervalExerciseName({ intervalExercises, currentCycle: nextCycle });
+            let exerciseText = '';
+            let exerciseClass = 'interval-exercise-display';
+
+            if (phase === 'set_pause') {
+                exerciseText = nextEx ? `Pause · Next: Set ${currentSet + 1} (${nextEx})` : `Pause · Next: Set ${currentSet + 1}`;
+                exerciseClass += ' is-pause';
+            } else if (phase === 'rest') {
+                if (currentCycle < totalIntervalCycles && nextEx) {
+                    exerciseText = `Next: ${nextEx}`;
+                    exerciseClass += ' is-rest';
+                } else if (currentCycle === totalIntervalCycles && currentSet < intervalSets) {
+                    exerciseText = intervalSetPause > 0 ? `Next: Set Pause (${intervalSetPause}s)` : `Next: Set ${currentSet + 1}`;
+                    exerciseClass += ' is-rest';
+                }
+            } else if (ex) {
+                exerciseText = ex;
+                exerciseClass += ' is-work';
+            }
+
+            if (exerciseText) {
+                intervalExerciseDisplay.textContent = exerciseText;
+                intervalExerciseDisplay.className = exerciseClass;
+            } else {
+                intervalExerciseDisplay.textContent = '';
+                intervalExerciseDisplay.classList.add('hidden');
+            }
+        } else {
+            intervalExerciseDisplay.textContent = '';
+            intervalExerciseDisplay.classList.add('hidden');
+        }
+    }
+
     if (currentMode === 'focus') {
         sessionCounter.textContent = `#${focusCount + 1}`;
         sessionCounter.classList.remove('hidden');
     } else if (currentMode === 'short' || currentMode === 'long') {
         sessionCounter.textContent = `Set Progress: ${focusCount}/${longBreakInterval}`;
         sessionCounter.classList.remove('hidden');
-    } else if (currentMode === 'interval') {
-        sessionCounter.textContent = `Cycle ${currentCycle}/${totalIntervalCycles} - ${isIntervalRest ? 'REST' : 'WORK'}`;
+    } else if (isIntervalMode(currentMode)) {
+        const phase = intervalPhase || (isIntervalRest ? 'rest' : 'work');
+        const setPrefix = intervalSets > 1 ? `Set ${currentSet}/${intervalSets} · ` : '';
+        if (phase === 'set_pause') {
+            sessionCounter.textContent = `Set ${currentSet}/${intervalSets} Complete - PAUSE`;
+        } else {
+            sessionCounter.textContent = `${setPrefix}Cycle ${currentCycle}/${totalIntervalCycles} - ${phase === 'rest' ? 'REST' : 'WORK'}`;
+        }
         sessionCounter.classList.remove('hidden');
     } else if (currentMode === 'turns') {
         if (turnsNames.length > 0) {
@@ -5150,61 +5465,300 @@ function extendTurn(minutes) {
     updateDisplay();
 }
 
-function handleIntervalTick(now = Date.now()) {
-    const sportState = categoryStates.sport;
-    const remaining = isViewingActiveRun() ? timeLeft : sportState.timeLeft;
+function readIntervalInputs() {
+    if (intervalWorkInput) {
+        const w = parseInt(intervalWorkInput.value, 10);
+        intervalWorkTime = Number.isFinite(w) && w >= 1 ? w : 40;
+    }
+    if (intervalRestInput) {
+        const r = parseInt(intervalRestInput.value, 10);
+        intervalRestTime = Number.isFinite(r) && r >= 0 ? r : 0;
+    }
+    if (intervalCyclesInput) {
+        const c = parseInt(intervalCyclesInput.value, 10);
+        totalIntervalCycles = Number.isFinite(c) && c >= 1 ? c : 1;
+    }
+    if (intervalSetsInput) {
+        const s = parseInt(intervalSetsInput.value, 10);
+        intervalSets = Number.isFinite(s) && s >= 1 ? s : 1;
+    }
+    if (intervalSetPauseInput) {
+        const p = parseInt(intervalSetPauseInput.value, 10);
+        intervalSetPause = Number.isFinite(p) && p >= 0 ? p : 0;
+    }
+}
 
-    if (remaining <= 0) {
-        if (!sportState.isIntervalRest) {
-            sportState.isIntervalRest = true;
-            sportState.timeLeft = intervalRestTime;
-            sportState.currentSessionDuration = intervalRestTime;
-            if (activeRun) activeRun.expectedEndTime = now + (intervalRestTime * 1000);
+function updateIntervalSummary() {
+    if (!intervalTotalSummary) return;
+    const total = calcIntervalTotalSeconds({
+        work: intervalWorkTime,
+        rest: intervalRestTime,
+        cycles: totalIntervalCycles,
+        sets: intervalSets,
+        setPause: intervalSetPause
+    });
+    const setPart = intervalSets > 1
+        ? `${intervalSets} sets × (${totalIntervalCycles} × ${intervalWorkTime}s/${intervalRestTime}s)${intervalSetPause > 0 ? ` · ${intervalSetPause}s pause` : ''}`
+        : `${totalIntervalCycles} cycles · ${intervalWorkTime}s work / ${intervalRestTime}s rest`;
+    intervalTotalSummary.textContent = `Total: ${formatTime(total)} · ${setPart}`;
+}
 
-            if (isViewingActiveRun()) {
-                isIntervalRest = true;
-                timeLeft = intervalRestTime;
-                currentSessionDuration = intervalRestTime;
-                expectedEndTime = activeRun.expectedEndTime;
+function renderSportPresets() {
+    if (!sportPresetsGrid) return;
+    sportPresetTabs.forEach(tab => {
+        const isActive = tab.dataset.sportGroup === activeSportPresetGroup;
+        tab.classList.toggle('active', isActive);
+        tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+
+    const list = SPORT_PRESETS[activeSportPresetGroup] || [];
+    sportPresetsGrid.innerHTML = list.map(preset => {
+        const totalSecs = calcIntervalTotalSeconds(preset);
+        const setMeta = preset.sets > 1
+            ? `${preset.sets}×${preset.cycles} · ${preset.work}/${preset.rest}s · ${preset.setPause}s pause`
+            : `${preset.cycles}× ${preset.work}/${preset.rest}s`;
+        const namedTag = preset.exercises.length > 0 ? ` · ${preset.exercises.length} moves` : '';
+        const selected = activeSportPresetId === preset.id;
+        return `
+            <button type="button" class="sport-preset-card${selected ? ' active' : ''}" data-sport-preset-id="${escapeHtml(preset.id)}">
+                <span class="sport-preset-top">
+                    <span class="sport-preset-name">${escapeHtml(preset.label)}</span>
+                    <span class="sport-preset-badge">${escapeHtml(formatCompactDuration(totalSecs))}</span>
+                </span>
+                <span class="sport-preset-meta">${escapeHtml(setMeta + namedTag)}</span>
+            </button>
+        `;
+    }).join('');
+}
+
+function findSportPresetById(presetId) {
+    if (!presetId) return null;
+    for (const group of Object.keys(SPORT_PRESETS)) {
+        const match = SPORT_PRESETS[group].find(p => p.id === presetId);
+        if (match) return { group, preset: match };
+    }
+    return null;
+}
+
+function applySportPreset(presetId) {
+    const found = findSportPresetById(presetId);
+    if (!found) return;
+    const { group, preset } = found;
+
+    if (isViewingActiveRun()) {
+        clearActiveRun();
+    }
+    isRunning = false;
+    startBtn.textContent = 'Start';
+    sessionStartedAt = null;
+    expectedEndTime = null;
+    expectedStartTime = null;
+
+    intervalWorkTime = preset.work;
+    intervalRestTime = preset.rest;
+    totalIntervalCycles = preset.cycles;
+    intervalSets = preset.sets || 1;
+    intervalSetPause = preset.setPause || 0;
+    intervalExercises = Array.isArray(preset.exercises) ? [...preset.exercises] : [];
+    activeSportPresetGroup = group;
+    activeSportPresetId = preset.id;
+
+    currentCycle = 1;
+    currentSet = 1;
+    intervalPhase = 'work';
+    isIntervalRest = false;
+    timeLeft = intervalWorkTime;
+    currentSessionDuration = intervalWorkTime;
+
+    if (intervalExercisesDetails && intervalExercises.length > 0) {
+        intervalExercisesDetails.open = true;
+    }
+
+    syncTimerSettingsControls();
+    snapshotCurrentCategoryState();
+    saveTimerSessionState();
+    updateActiveTimerBanner();
+    updateCategoryTimerTabs();
+    updateDisplay();
+}
+
+function renderIntervalExercisesList() {
+    if (intervalExercisesCount) {
+        intervalExercisesCount.textContent = intervalExercises.length > 0
+            ? `${intervalExercises.length} named`
+            : 'None';
+    }
+    if (clearIntervalExercisesBtn) {
+        clearIntervalExercisesBtn.classList.toggle('hidden', intervalExercises.length === 0);
+    }
+    if (!intervalExercisesList) return;
+    if (intervalExercises.length === 0) {
+        intervalExercisesList.innerHTML = '';
+        return;
+    }
+    intervalExercisesList.innerHTML = intervalExercises.map((name, idx) => `
+        <li class="interval-exercise-row">
+            <span class="interval-exercise-num">#${idx + 1}</span>
+            <input type="text" class="select-input interval-exercise-edit" value="${escapeHtml(name)}" data-exercise-index="${idx}" maxlength="40" aria-label="Exercise ${idx + 1} name">
+            <button type="button" class="icon-btn-small interval-exercise-remove" data-remove-exercise="${idx}" aria-label="Remove ${escapeHtml(name)}">✕</button>
+        </li>
+    `).join('');
+}
+
+function advanceIntervalPhase(state) {
+    const work = Math.max(1, Number(state.intervalWorkTime ?? intervalWorkTime) || 40);
+    const rest = Math.max(0, Number(state.intervalRestTime ?? intervalRestTime) || 0);
+    const cycles = Math.max(1, Number(state.totalIntervalCycles ?? totalIntervalCycles) || 8);
+    const sets = Math.max(1, Number(state.intervalSets ?? intervalSets) || 1);
+    const setPause = Math.max(0, Number(state.intervalSetPause ?? intervalSetPause) || 0);
+
+    let phase = getIntervalPhase(state);
+    let cycle = Math.max(1, state.currentCycle || 1);
+    let set = Math.max(1, state.currentSet || 1);
+
+    if (phase === 'work') {
+        if (cycle < cycles) {
+            if (rest > 0) {
+                phase = 'rest';
+                state.timeLeft = rest;
+                state.currentSessionDuration = rest;
+            } else {
+                cycle += 1;
+                phase = 'work';
+                state.timeLeft = work;
+                state.currentSessionDuration = work;
             }
-            playFeedback('completion');
+        } else if (set < sets) {
+            if (setPause > 0) {
+                phase = 'set_pause';
+                state.timeLeft = setPause;
+                state.currentSessionDuration = setPause;
+            } else {
+                set += 1;
+                cycle = 1;
+                phase = 'work';
+                state.timeLeft = work;
+                state.currentSessionDuration = work;
+            }
         } else {
-            sportState.isIntervalRest = false;
-            sportState.currentCycle = (sportState.currentCycle || 1) + 1;
-
-            if (sportState.currentCycle > totalIntervalCycles) {
-                sportState.currentCycle = 1;
-                sportState.timeLeft = intervalWorkTime;
-                sportState.currentSessionDuration = intervalWorkTime;
-                clearActiveRun();
-                if (currentCategory === 'sport' && currentMode === 'interval') {
-                    isRunning = false;
-                    isIntervalRest = false;
-                    currentCycle = 1;
-                    timeLeft = intervalWorkTime;
-                    currentSessionDuration = intervalWorkTime;
-                    startBtn.textContent = 'Start';
-                    updateDisplay();
-                }
-                playFeedback('completion');
-                showNotification('Interval workout complete!');
-                updateActiveTimerBanner();
-                return true;
+            return { done: true, work };
+        }
+    } else if (phase === 'rest') {
+        if (cycle < cycles) {
+            cycle += 1;
+            phase = 'work';
+            state.timeLeft = work;
+            state.currentSessionDuration = work;
+        } else if (set < sets) {
+            if (setPause > 0) {
+                phase = 'set_pause';
+                state.timeLeft = setPause;
+                state.currentSessionDuration = setPause;
+            } else {
+                set += 1;
+                cycle = 1;
+                phase = 'work';
+                state.timeLeft = work;
+                state.currentSessionDuration = work;
             }
+        } else {
+            return { done: true, work };
+        }
+    } else if (phase === 'set_pause') {
+        if (set < sets) {
+            set += 1;
+            cycle = 1;
+            phase = 'work';
+            state.timeLeft = work;
+            state.currentSessionDuration = work;
+        } else {
+            return { done: true, work };
+        }
+    }
 
-            sportState.timeLeft = intervalWorkTime;
-            sportState.currentSessionDuration = intervalWorkTime;
-            if (activeRun) activeRun.expectedEndTime = now + (intervalWorkTime * 1000);
+    state.intervalPhase = phase;
+    state.isIntervalRest = phase !== 'work';
+    state.currentCycle = cycle;
+    state.currentSet = set;
+    return { done: false, phase, cycle, set, duration: state.timeLeft, work };
+}
 
-            if (isViewingActiveRun()) {
+function handleIntervalTick(now = Date.now(), forceAdvance = false) {
+    const selectedTimer = getSelectedTimer();
+    const sportState = selectedTimer?.category === 'sport' ? selectedTimer.state : categoryStates.sport;
+    const viewingActive = isViewingActiveRun();
+    const viewingForeground = currentCategory === 'sport' && isIntervalMode(currentMode);
+    const remaining = (viewingActive || forceAdvance) ? timeLeft : sportState.timeLeft;
+
+    if (forceAdvance || remaining <= 0) {
+        sportState.intervalWorkTime = sportState.intervalWorkTime ?? intervalWorkTime;
+        sportState.intervalRestTime = sportState.intervalRestTime ?? intervalRestTime;
+        sportState.totalIntervalCycles = sportState.totalIntervalCycles ?? totalIntervalCycles;
+        sportState.intervalSets = sportState.intervalSets ?? intervalSets;
+        sportState.intervalSetPause = sportState.intervalSetPause ?? intervalSetPause;
+        sportState.currentCycle = currentCycle;
+        sportState.currentSet = currentSet;
+        sportState.intervalPhase = intervalPhase;
+        sportState.isIntervalRest = intervalPhase !== 'work';
+
+        const result = advanceIntervalPhase(sportState);
+        if (result.done) {
+            const totalWorkoutSecs = calcIntervalTotalSeconds({
+                work: sportState.intervalWorkTime,
+                rest: sportState.intervalRestTime,
+                cycles: sportState.totalIntervalCycles,
+                sets: sportState.intervalSets,
+                setPause: sportState.intervalSetPause
+            });
+            const completedMode = currentMode;
+
+            sportState.currentCycle = 1;
+            sportState.currentSet = 1;
+            sportState.intervalPhase = 'work';
+            sportState.isIntervalRest = false;
+            sportState.timeLeft = result.work;
+            sportState.currentSessionDuration = result.work;
+            sportState.sessionStartedAt = null;
+
+            recordTimerCompletion({
+                source: 'main',
+                category: 'sport',
+                mode: completedMode,
+                name: selectedTimer ? selectedTimer.name : (MODE_NAME_MAP[completedMode] || 'Workout'),
+                durationSeconds: totalWorkoutSecs
+            });
+
+            clearActiveRun();
+            if (currentCategory === 'sport' && isIntervalMode(currentMode)) {
+                isRunning = false;
+                intervalPhase = 'work';
                 isIntervalRest = false;
-                currentCycle = sportState.currentCycle;
-                timeLeft = intervalWorkTime;
-                currentSessionDuration = intervalWorkTime;
-                expectedEndTime = activeRun.expectedEndTime;
+                currentCycle = 1;
+                currentSet = 1;
+                timeLeft = result.work;
+                currentSessionDuration = result.work;
+                sessionStartedAt = null;
+                startBtn.textContent = 'Start';
+                updateDisplay();
             }
             playFeedback('completion');
+            showNotification(completedMode === 'sets' ? 'Sets workout complete!' : 'Interval workout complete!');
+            saveTimerSessionState();
+            updateActiveTimerBanner();
+            return true;
         }
+
+        if (activeRun && viewingActive) activeRun.expectedEndTime = now + (result.duration * 1000);
+        if (viewingActive || (forceAdvance && viewingForeground)) {
+            intervalPhase = result.phase;
+            isIntervalRest = result.phase !== 'work';
+            currentCycle = result.cycle;
+            currentSet = result.set;
+            timeLeft = result.duration;
+            currentSessionDuration = result.duration;
+            expectedEndTime = (activeRun && viewingActive) ? activeRun.expectedEndTime : null;
+        }
+        playFeedback('completion');
     }
     return false;
 }
@@ -5294,11 +5848,14 @@ function addCategoryTimer(options = {}) {
     if (selected) {
         [
             'breathSession', 'intervalWorkTime', 'intervalRestTime',
-            'totalIntervalCycles', 'countdownPresetMins', 'cookingDurationMins',
+            'totalIntervalCycles', 'intervalSets', 'intervalSetPause',
+            'countdownPresetMins', 'cookingDurationMins',
             'turnDuration', 'taskTitle'
         ].forEach(key => {
             if (selected.state[key] !== undefined) state[key] = selected.state[key];
         });
+        state.intervalExercises = Array.isArray(selected.state.intervalExercises) ? [...selected.state.intervalExercises] : [];
+        state.activeSportPresetId = selected.state.activeSportPresetId || null;
     }
 
     state.lastMode = mode;
@@ -5311,7 +5868,9 @@ function addCategoryTimer(options = {}) {
     state.pauseStartTime = null;
     state.isOvertime = false;
     state.isIntervalRest = false;
+    state.intervalPhase = 'work';
     state.currentCycle = 1;
+    state.currentSet = 1;
     state.breathPhaseIndex = 0;
     state.breathTimeInPhase = 0;
     state.groundingStepIndex = -1;
@@ -5569,6 +6128,7 @@ function renderModeView(mode, { preserveState = false } = {}) {
     breathInstruction.classList.add('hidden');
     groundingInstruction.classList.add('hidden');
     grillDashboard.classList.add('hidden');
+    if (sportPresets) sportPresets.classList.add('hidden');
     intervalOptions.classList.add('hidden');
     multiTimerDashboard.classList.add('hidden');
     if (countdownPresets) countdownPresets.classList.add('hidden');
@@ -5631,19 +6191,45 @@ function renderModeView(mode, { preserveState = false } = {}) {
             currentSessionDuration = 60;
             timeLeft = 60;
         }
-    } else if (mode === 'interval') {
+    } else if (isIntervalMode(mode)) {
         document.body.classList.add('interval-mode');
+        if (sportPresets) sportPresets.classList.remove('hidden');
         intervalOptions.classList.remove('hidden');
-        titleDisplay.textContent = 'Intervals';
-        intervalWorkTime = parseInt(intervalWorkInput?.value) || 40;
-        intervalRestTime = parseInt(intervalRestInput?.value) || 20;
-        totalIntervalCycles = parseInt(intervalCyclesInput?.value) || 8;
-        if (!preserveState && !runningHere) {
-            currentCycle = 1;
-            isIntervalRest = false;
-            timeLeft = intervalWorkTime;
-            currentSessionDuration = intervalWorkTime;
+        if (mode === 'sets') {
+            titleDisplay.textContent = 'Sets';
+            activeSportPresetGroup = preserveState && activeSportPresetGroup ? activeSportPresetGroup : 'sets';
+            if (!preserveState && !runningHere) {
+                if (intervalSets < 2) {
+                    intervalWorkTime = 30;
+                    intervalRestTime = 15;
+                    totalIntervalCycles = 5;
+                    intervalSets = 3;
+                    intervalSetPause = 60;
+                    activeSportPresetId = 'sets-5-30-15-60';
+                }
+                currentCycle = 1;
+                currentSet = 1;
+                intervalPhase = 'work';
+                isIntervalRest = false;
+                timeLeft = intervalWorkTime;
+                currentSessionDuration = intervalWorkTime;
+            }
+        } else {
+            titleDisplay.textContent = 'Intervals';
+            if (!preserveState) {
+                activeSportPresetGroup = 'interval';
+            }
+            if (!preserveState && !runningHere) {
+                readIntervalInputs();
+                currentCycle = 1;
+                currentSet = 1;
+                intervalPhase = 'work';
+                isIntervalRest = false;
+                timeLeft = intervalWorkTime;
+                currentSessionDuration = intervalWorkTime;
+            }
         }
+        syncTimerSettingsControls();
     } else if (mode === 'stopwatch') {
         document.body.classList.add('sport-mode', 'stopwatch-mode');
         titleDisplay.textContent = 'Stopwatch';
@@ -6276,31 +6862,25 @@ function advanceBackgroundTimer(timer, now = Date.now()) {
         return;
     }
 
-    if (mode === 'interval') {
+    if (isIntervalMode(mode)) {
         let guard = 0;
-        while (timer.run && guard++ < 30) {
+        while (timer.run && guard++ < 60) {
             const remaining = syncTimerClock(timer, now);
             if (remaining > 0) break;
 
-            if (!state.isIntervalRest) {
-                state.isIntervalRest = true;
-                state.timeLeft = state.intervalRestTime || intervalRestTime;
-                state.currentSessionDuration = state.timeLeft;
-                timer.run.expectedEndTime = now + (state.timeLeft * 1000);
-                playFeedback('completion');
-            } else {
+            const result = advanceIntervalPhase(state);
+            if (result.done) {
+                state.currentCycle = 1;
+                state.currentSet = 1;
+                state.intervalPhase = 'work';
                 state.isIntervalRest = false;
-                state.currentCycle = (state.currentCycle || 1) + 1;
-                const cycles = state.totalIntervalCycles || totalIntervalCycles;
-                if (state.currentCycle > cycles) {
-                    completeBackgroundTimer(timer, now);
-                    break;
-                }
-                state.timeLeft = state.intervalWorkTime || intervalWorkTime;
-                state.currentSessionDuration = state.timeLeft;
-                timer.run.expectedEndTime = now + (state.timeLeft * 1000);
-                playFeedback('completion');
+                state.timeLeft = result.work;
+                state.currentSessionDuration = result.work;
+                completeBackgroundTimer(timer, now);
+                break;
             }
+            timer.run.expectedEndTime = now + (result.duration * 1000);
+            playFeedback('completion');
         }
         return;
     }
@@ -6478,7 +7058,7 @@ function startTickerLoop() {
         if (run.mode === 'grounding') {
             handleGroundingTick(currentTime, catState.currentSessionDuration, catState.timeLeft);
         }
-        if (run.mode === 'interval') {
+        if (isIntervalMode(run.mode)) {
             const ended = handleIntervalTick(currentTime);
             if (ended) {
                 updateCategoryTimerTabTimes();
@@ -6803,9 +7383,11 @@ function resetTimer() {
         currentSessionDuration = BREATH_SESSIONS[currentBreathSession].duration * 60;
     } else if (currentMode === 'grill' || currentMode === 'multi' || currentMode === 'deadline') {
         currentSessionDuration = 0;
-    } else if (currentMode === 'interval') {
+    } else if (isIntervalMode(currentMode)) {
         currentSessionDuration = intervalWorkTime;
         currentCycle = 1;
+        currentSet = 1;
+        intervalPhase = 'work';
         isIntervalRest = false;
     } else if (currentMode === 'grounding') {
         currentSessionDuration = 5 * 60;

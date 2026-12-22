@@ -307,6 +307,7 @@
 
                 <div class="mode-switcher hidden" data-category="sport">
                     <button class="mode-btn" data-mode="interval" type="button">Interval</button>
+                    <button class="mode-btn" data-mode="sets" type="button">Sets</button>
                     <button class="mode-btn" data-mode="stopwatch" type="button">Stopwatch</button>
                 </div>
 
@@ -361,6 +362,18 @@
                     <button class="preset-chip active" data-countdown-mins="10" type="button">10m</button>
                     <button class="preset-chip" data-countdown-mins="15" type="button">15m</button>
                     <button class="preset-chip" data-countdown-mins="30" type="button">30m</button>
+                </div>
+
+                <!-- Sport HIIT & Workout Presets -->
+                <div id="sport-presets" class="sport-presets hidden">
+                    <div class="sport-preset-tabs" role="tablist" aria-label="Workout preset categories">
+                        <button class="preset-chip active" data-sport-group="interval" role="tab" aria-selected="true" type="button">Interval</button>
+                        <button class="preset-chip" data-sport-group="workout" role="tab" aria-selected="false" type="button">Workout</button>
+                        <button class="preset-chip" data-sport-group="tabata" role="tab" aria-selected="false" type="button">Tabata</button>
+                        <button class="preset-chip" data-sport-group="fullbody" role="tab" aria-selected="false" type="button">Full Body</button>
+                        <button class="preset-chip" data-sport-group="sets" role="tab" aria-selected="false" type="button">Sets</button>
+                    </div>
+                    <div id="sport-presets-grid" class="sport-presets-grid" aria-label="Quick workout presets"></div>
                 </div>
             </div>
 
@@ -423,6 +436,7 @@
                         <!-- Overlay / Core Readout -->
                         <div class="timer-readout-block">
                             <div id="session-counter" class="session-counter hidden">#1</div>
+                            <div id="interval-exercise-display" class="interval-exercise-display hidden"></div>
                             <div id="breath-instruction" class="breath-instruction hidden">Ready?</div>
                             <div id="grounding-instruction" class="grounding-instruction hidden">Focus on your surroundings</div>
                             <div id="active-child-display" class="active-child-display hidden">
@@ -605,8 +619,11 @@
                     </div>
                 </div>
 
-                <!-- Interval Config -->
+                <!-- Interval / Multi-Set Config -->
                 <div id="interval-options" class="sub-options hidden">
+                    <div class="interval-summary-row">
+                        <span id="interval-total-summary" class="interval-total-summary">Total: 07:40 · 8 cycles (40s / 20s)</span>
+                    </div>
                     <div class="interval-grid">
                         <div class="option-group">
                             <label for="interval-work">Work (s)</label>
@@ -614,13 +631,38 @@
                         </div>
                         <div class="option-group">
                             <label for="interval-rest">Rest (s)</label>
-                            <input type="number" id="interval-rest" value="20" min="5" step="5" class="select-input">
+                            <input type="number" id="interval-rest" value="20" min="0" step="5" class="select-input">
                         </div>
                         <div class="option-group">
-                            <label for="interval-cycles">Cycles</label>
+                            <label id="interval-cycles-label" for="interval-cycles">Cycles</label>
                             <input type="number" id="interval-cycles" value="8" min="1" class="select-input">
                         </div>
                     </div>
+                    <div id="interval-sets-row" class="interval-sets-row">
+                        <div class="option-group">
+                            <label for="interval-sets">Sets</label>
+                            <input type="number" id="interval-sets" value="1" min="1" max="20" class="select-input">
+                        </div>
+                        <div class="option-group">
+                            <label for="interval-set-pause">Pause between sets (s)</label>
+                            <input type="number" id="interval-set-pause" value="60" min="0" step="5" class="select-input">
+                        </div>
+                    </div>
+                    <details id="interval-exercises-details" class="interval-exercises-details">
+                        <summary class="interval-exercises-summary">
+                            <span>Named work sessions (optional)</span>
+                            <span id="interval-exercises-count" class="interval-exercises-count">None</span>
+                        </summary>
+                        <div class="interval-exercises-body">
+                            <p class="interval-exercises-hint">Name each work cycle (e.g., Push-ups, Squats). Names repeat automatically if you have more cycles or sets.</p>
+                            <div class="input-group">
+                                <input type="text" id="interval-exercise-input" placeholder="e.g. Push-ups" class="select-input" maxlength="40" autocomplete="off">
+                                <button id="add-interval-exercise-btn" class="btn primary small-btn" type="button" style="width: auto;">Add</button>
+                            </div>
+                            <ul id="interval-exercises-list" class="interval-exercises-list"></ul>
+                            <button id="clear-interval-exercises-btn" class="btn-chip subtle hidden" type="button">Clear all exercises</button>
+                        </div>
+                    </details>
                 </div>
 
                 <!-- Deadline Config -->
@@ -999,9 +1041,9 @@
                                 <span class="guide-category-dot sport" aria-hidden="true"></span>
                                 <h4>Sport</h4>
                             </div>
-                            <p>Timed exercise blocks and open-ended activity tracking.</p>
+                            <p>HIIT, Tabata, full-body named workouts, multi-set circuits with pauses between sets, and stopwatch tracking.</p>
                             <div class="guide-mode-chips">
-                                <span>Interval</span><span>Stopwatch</span>
+                                <span>Interval</span><span>Sets</span><span>Stopwatch</span>
                             </div>
                         </article>
                         <article class="guide-category-card">

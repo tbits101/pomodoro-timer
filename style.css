@@ -1898,6 +1898,258 @@ body:not(.light-theme) .active-timer-status.paused {
     margin-bottom: 0;
 }
 
+/* Sport HIIT & Workout Presets */
+.sport-presets {
+    width: 100%;
+    max-width: 620px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.65rem;
+}
+
+.sport-preset-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.4rem;
+}
+
+.sport-presets-grid {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 0.5rem;
+}
+
+.sport-preset-card {
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 12px;
+    padding: 0.6rem 0.75rem;
+    color: var(--text-primary);
+    font-family: inherit;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.2rem;
+    text-align: left;
+    transition: all 0.2s ease;
+}
+
+.sport-preset-card:hover:not(.active) {
+    background: var(--surface-hover);
+    transform: translateY(-1px);
+}
+
+.sport-preset-card.active {
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+    border-color: transparent;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+}
+
+.sport-preset-top {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+}
+
+.sport-preset-name {
+    font-size: 0.86rem;
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+.sport-preset-badge {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.12rem 0.42rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    white-space: nowrap;
+}
+
+.sport-preset-card.active .sport-preset-badge {
+    background: rgba(255, 255, 255, 0.25);
+    color: var(--btn-primary-text);
+}
+
+.sport-preset-meta {
+    font-size: 0.72rem;
+    opacity: 0.78;
+    line-height: 1.25;
+}
+
+/* Interval Exercise Display on Stage */
+.interval-exercise-display {
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    padding: 0.22rem 0.75rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: var(--text-primary);
+    max-width: 240px;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-bottom: 0.25rem;
+}
+
+.interval-exercise-display.is-rest {
+    opacity: 0.85;
+    font-size: 0.88rem;
+    font-weight: 500;
+}
+
+.interval-exercise-display.is-pause {
+    background: rgba(245, 158, 11, 0.24);
+    border-color: rgba(245, 158, 11, 0.42);
+    font-size: 0.86rem;
+}
+
+/* Interval Total Summary & Sets Row */
+.interval-summary-row {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 0.65rem;
+}
+
+.interval-total-summary {
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    padding: 0.28rem 0.8rem;
+    text-align: center;
+}
+
+.interval-sets-row {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.75rem;
+    margin-top: 0.65rem;
+}
+
+.interval-sets-row .option-group {
+    margin-bottom: 0;
+}
+
+/* Optional Named Exercises Editor */
+.interval-exercises-details {
+    margin-top: 0.85rem;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 0.65rem;
+}
+
+.interval-exercises-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    list-style: none;
+    user-select: none;
+    padding: 0.15rem 0;
+}
+
+.interval-exercises-summary::-webkit-details-marker {
+    display: none;
+}
+
+.interval-exercises-summary::after {
+    content: '▾';
+    font-size: 0.85rem;
+    opacity: 0.7;
+    margin-left: 0.5rem;
+    transition: transform 0.2s ease;
+}
+
+.interval-exercises-details[open] .interval-exercises-summary::after {
+    transform: rotate(180deg);
+}
+
+.interval-exercises-count {
+    margin-left: auto;
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--text-muted);
+    background: var(--surface-subtle);
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+}
+
+.interval-exercises-body {
+    margin-top: 0.55rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.interval-exercises-hint {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    margin: 0;
+    line-height: 1.35;
+}
+
+.interval-exercises-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 0;
+    margin: 0;
+}
+
+.interval-exercise-row {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.interval-exercise-num {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    min-width: 1.6rem;
+    text-align: right;
+}
+
+.interval-exercise-edit {
+    flex: 1;
+    padding: 0.38rem 0.6rem;
+    font-size: 0.85rem;
+}
+
+.interval-exercise-remove {
+    flex-shrink: 0;
+}
+
+@media (max-width: 520px) {
+    .sport-presets-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+    .interval-grid {
+        gap: 0.5rem;
+    }
+    .interval-sets-row {
+        gap: 0.5rem;
+    }
+}
+
 .select-input {
     border: 1px solid var(--border-subtle);
     border-radius: 10px;
