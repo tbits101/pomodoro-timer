@@ -3020,6 +3020,7 @@ function updateCategoryRunningIndicators() {
         btn.classList.toggle('has-running', Boolean(isCatRunning));
     });
     updateActiveTimersBadge();
+    if (typeof syncWakeLock === 'function') syncWakeLock();
 }
 
 function updateActiveTimerBanner() {
@@ -4100,6 +4101,8 @@ function init() {
         if (activeRoutine) updateRoutineExecutionUI();
     }
 
+    initReliabilityFeatures();
+
     if (nextTurnBtn) nextTurnBtn.onclick = () => nextTurn(true);
 
     // Turns event listeners
@@ -4927,18 +4930,92 @@ function getAudioContext() {
     return audioContext;
 }
 
-function playFeedback(kind) {
-    if (!audioPrefs || !audioPrefs.enabled || !soundEnabled) return false;
-    if (kind === 'start' && !audioPrefs.startSound) return false;
-    if (kind === 'pause' && !audioPrefs.pauseSound) return false;
-    if (kind === 'completion' && !audioPrefs.completionSound) return false;
+let audioUnlocked = false;
+function unlockAudio() {
+    const context = getAudioContext();
+    if (context && context.state === 'suspended') {
+        context.resume().catch(() => {});
+    }
+    if (!audioUnlocked && alarmSound) {
+        audioUnlocked = true;
+        // Prime the audio element inside a user gesture so mobile/background playback succeeds later.
+        try {
+            const prevMuted = alarmSound.muted;
+            alarmSound.muted = true;
+            const primePromise = alarmSound.play();
+            if (primePromise && typeof primePromise.then === 'function') {
+                primePromise.then(() => {
+                    alarmSound.pause();
+                    alarmSound.currentTime = 0;
+                    alarmSound.muted = prevMuted;
+                }).catch(() => {
+                    alarmSound.muted = prevMuted;
+                });
+            } else {
+                alarmSound.muted = prevMuted;
+            }
+        } catch (err) {
+            alarmSound.muted = false;
+        }
+    }
+}
 
-    // Completion reuses the existing alarm asset; start/pause use a tiny generated cue.
-    if (kind === 'completion' && alarmSound) {
-        alarmSound.volume = Math.max(0, Math.min(1, audioPrefs.volume));
-        alarmSound.currentTime = 0;
-        alarmSound.play().catch(() => {});
+function playSynthesizedAlarm(volume = 0.7) {
+    const context = getAudioContext();
+    if (!context) return false;
+    if (context.state === 'suspended') {
+        context.resume().catch(() => {});
+    }
+    try {
+        const clamped = Math.max(0.05, Math.min(1, volume)) * 0.25;
+        const notes = [880, 1174.66, 1318.51];
+        const startAt = context.currentTime;
+        notes.forEach((freq, idx) => {
+            const osc = context.createOscillator();
+            const gain = context.createGain();
+            osc.type = 'triangle';
+            osc.frequency.value = freq;
+            const t = startAt + idx * 0.22;
+            gain.gain.setValueAtTime(0.0001, t);
+            gain.gain.exponentialRampToValueAtTime(clamped, t + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+            osc.connect(gain);
+            gain.connect(context.destination);
+            osc.start(t);
+            osc.stop(t + 0.45);
+        });
         return true;
+    } catch (error) {
+        return false;
+    }
+}
+
+function playFeedback(kind, options = {}) {
+    const { force = false } = options;
+    if (!force) {
+        if (!audioPrefs || !audioPrefs.enabled || !soundEnabled) return false;
+        if (kind === 'start' && !audioPrefs.startSound) return false;
+        if (kind === 'pause' && !audioPrefs.pauseSound) return false;
+        if (kind === 'completion' && !audioPrefs.completionSound) return false;
+    }
+
+    const vol = Math.max(0, Math.min(1, audioPrefs?.volume ?? 0.7));
+
+    // Completion tries the cached alarm asset and always falls back to a built-in
+    // Web Audio chime so offline/blocked environments still alert the user.
+    if (kind === 'completion') {
+        if (alarmSound && !alarmSound.error && navigator.onLine !== false) {
+            alarmSound.volume = vol;
+            alarmSound.currentTime = 0;
+            const playPromise = alarmSound.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+                playPromise.catch(() => {
+                    playSynthesizedAlarm(vol);
+                });
+            }
+            return true;
+        }
+        return playSynthesizedAlarm(vol);
     }
 
     const context = getAudioContext();
@@ -4950,7 +5027,7 @@ function playFeedback(kind) {
         const gain = context.createGain();
         oscillator.type = 'sine';
         oscillator.frequency.value = kind === 'pause' ? 392 : 523;
-        const volume = Math.max(0, Math.min(1, audioPrefs.volume)) * 0.12;
+        const volume = vol * 0.12;
         gain.gain.setValueAtTime(0.0001, context.currentTime);
         gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume), context.currentTime + 0.02);
         gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.16);
@@ -6631,21 +6708,60 @@ historyList.addEventListener('keydown', (e) => {
 // --- Timer Logic ---
 
 async function requestNotificationPermission() {
-    if ('Notification' in window && Notification.permission === 'default') {
-        await Notification.requestPermission();
+    if (!('Notification' in window)) return 'unsupported';
+    if (Notification.permission === 'default') {
+        try {
+            const result = await Notification.requestPermission();
+            updateNotificationStatusUI();
+            return result;
+        } catch (err) {
+            updateNotificationStatusUI();
+            return Notification.permission;
+        }
+    }
+    updateNotificationStatusUI();
+    return Notification.permission;
+}
+
+async function sendAppNotification(title, body, options = {}) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+
+    const payload = {
+        body,
+        icon: 'icon-192.png',
+        badge: 'icon-192.png',
+        tag: options.tag || `timer-alert-${Date.now()}`,
+        renotify: options.renotify !== false,
+        vibrate: [200, 100, 200],
+        requireInteraction: Boolean(options.requireInteraction)
+    };
+
+    // Prefer Service Worker notifications (required for Android Chrome & locked phones)
+    if ('serviceWorker' in navigator) {
+        try {
+            const registration = await navigator.serviceWorker.getRegistration();
+            if (registration && typeof registration.showNotification === 'function') {
+                await registration.showNotification(title, payload);
+                return true;
+            }
+        } catch (err) {
+            // Fall through to window Notification API
+        }
+    }
+
+    try {
+        new Notification(title, payload);
+        return true;
+    } catch (err) {
+        return false;
     }
 }
 
-function showNotification(customMsg = null) {
-    if ('Notification' in window && Notification.permission === 'granted') {
-        const msg = customMsg || (activeRun?.mode === 'focus' || currentMode === 'focus'
-            ? 'Focus complete! Take a break.'
-            : 'Timer complete!');
-        new Notification('Timer Finished', {
-            body: msg,
-            icon: 'icon-192.png'
-        });
-    }
+function showNotification(customMsg = null, title = 'Timer Finished') {
+    const msg = customMsg || (activeRun?.mode === 'focus' || currentMode === 'focus'
+        ? 'Focus complete! Take a break.'
+        : 'Timer complete!');
+    return sendAppNotification(title, msg, { tag: 'timer-finished' });
 }
 
 function syncTimerClock(timer, now = Date.now()) {
@@ -7208,6 +7324,7 @@ async function startTimer() {
         return;
     }
 
+    unlockAudio();
     requestNotificationPermission();
 
     if (pauseStartTime) {
@@ -7623,12 +7740,7 @@ function completeActiveTask() {
     const completed = taskQueue.shift();
     saveQueue();
 
-    if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('Task Completed!', {
-            body: `You finished "${completed.text}". Great job!`,
-            icon: 'icon-192.png'
-        });
-    }
+    sendAppNotification('Task Completed!', `You finished "${completed.text}". Great job!`, { tag: 'task-completed' });
 
     addToHistory(completed.text, durationMins);
 
@@ -8723,6 +8835,7 @@ function toggleMultiTimer(id) {
         if (timer.isRunning && !timer.startedAt) {
             timer.startedAt = Date.now();
         }
+        if (timer.isRunning) unlockAudio();
         renderTimerCards();
         saveMultiTimers();
         checkMultiTimerLoop();
@@ -8795,9 +8908,7 @@ function checkMultiTimerLoop() {
 
 function playMultiTimerSound(name) {
     playFeedback('completion');
-    if (soundEnabled && 'Notification' in window && Notification.permission === 'granted') {
-        new Notification('Kitchen Timer', { body: `${name} is done!` });
-    }
+    sendAppNotification('Kitchen Timer', `${name} is done!`, { tag: `kitchen-${name}` });
 }
 
 function renderTimerCards() {
@@ -8969,6 +9080,7 @@ function toggleGrillTimer(id) {
         if (timer.isRunning && !timer.startedAt) {
             timer.startedAt = Date.now();
         }
+        if (timer.isRunning) unlockAudio();
         renderGrillCards();
         saveGrillTimers();
         checkGrillLoop();
@@ -9042,9 +9154,7 @@ function checkGrillLoop() {
 
 function playGrillSound(name) {
     playFeedback('completion');
-    if (soundEnabled && 'Notification' in window && Notification.permission === 'granted') {
-        new Notification('Grill Master', { body: `${name} is ready! 🍽️` });
-    }
+    sendAppNotification('Grill Master', `${name} is ready! 🍽️`, { tag: `grill-${name}` });
 }
 
 function renderGrillCards() {
@@ -9183,6 +9293,435 @@ emojiPresetBtns.forEach(btn => {
         createGrillTimer(time, name, icon);
     });
 });
+
+// --- Reliability: Screen Wake Lock, Notifications, Offline & PWA Install ---
+
+let wakeLockSentinel = null;
+let wakeLockRequestPending = false;
+let deferredInstallPrompt = null;
+let wakeLockPrefs = loadWakeLockPrefs();
+
+function loadWakeLockPrefs() {
+    try {
+        const saved = JSON.parse(localStorage.getItem('pomodoroWakeLock') || 'null');
+        if (saved && typeof saved === 'object') {
+            return {
+                enabled: saved.enabled !== false,
+                scope: saved.scope === 'sport-kitchen' ? 'sport-kitchen' : 'all'
+            };
+        }
+    } catch (err) {
+        // Use defaults
+    }
+    return { enabled: true, scope: 'all' };
+}
+
+function saveWakeLockPrefs() {
+    try {
+        localStorage.setItem('pomodoroWakeLock', JSON.stringify(wakeLockPrefs));
+    } catch (err) {
+        // Ignore storage errors
+    }
+}
+
+function isWakeLockSupported() {
+    return typeof navigator !== 'undefined' && 'wakeLock' in navigator && typeof navigator.wakeLock?.request === 'function';
+}
+
+function shouldHoldWakeLock() {
+    if (!wakeLockPrefs.enabled) return false;
+    if (!isWakeLockSupported()) return false;
+    if (document.visibilityState !== 'visible') return false;
+
+    const runningMains = getAllRunningTimers();
+    const kitchenBoardRunning = multiTimers.some(t => t.isRunning) || grillTimers.some(t => t.isRunning);
+    const routineRunning = Boolean(activeRoutine && activeRoutine.isRunning && routineStepTimer && routineStepTimer.run);
+
+    if (wakeLockPrefs.scope === 'sport-kitchen') {
+        if (kitchenBoardRunning) return true;
+        if (runningMains.some(t => t.category === 'sport' || t.category === 'kitchen')) return true;
+        if (routineRunning && (routineStepTimer.category === 'sport' || routineStepTimer.category === 'kitchen')) return true;
+        return false;
+    }
+
+    return runningMains.length > 0 || kitchenBoardRunning || routineRunning;
+}
+
+function updateWakeLockUI() {
+    const headerPill = document.getElementById('wake-lock-indicator');
+    const statusBadge = document.getElementById('wake-lock-status-badge');
+    const toggle = document.getElementById('wake-lock-toggle');
+    const scopeSelect = document.getElementById('wake-lock-scope-select');
+
+    const supported = isWakeLockSupported();
+    const active = Boolean(wakeLockSentinel && !wakeLockSentinel.released);
+
+    if (toggle) {
+        toggle.checked = wakeLockPrefs.enabled;
+        toggle.disabled = !supported;
+    }
+    if (scopeSelect) {
+        scopeSelect.value = wakeLockPrefs.scope;
+        scopeSelect.disabled = !supported || !wakeLockPrefs.enabled;
+    }
+    if (headerPill) {
+        headerPill.classList.toggle('hidden', !active);
+    }
+    if (statusBadge) {
+        if (!supported) {
+            statusBadge.textContent = 'Unsupported';
+            statusBadge.className = 'status-pill warn';
+        } else if (!wakeLockPrefs.enabled) {
+            statusBadge.textContent = 'Off';
+            statusBadge.className = 'status-pill neutral';
+        } else if (active) {
+            statusBadge.textContent = 'Active';
+            statusBadge.className = 'status-pill ok';
+        } else {
+            statusBadge.textContent = 'Standby';
+            statusBadge.className = 'status-pill neutral';
+        }
+    }
+}
+
+async function releaseWakeLock() {
+    if (!wakeLockSentinel) {
+        updateWakeLockUI();
+        return;
+    }
+    const sentinel = wakeLockSentinel;
+    wakeLockSentinel = null;
+    try {
+        await sentinel.release();
+    } catch (err) {
+        // Ignore already-released sentinel
+    }
+    updateWakeLockUI();
+}
+
+async function syncWakeLock() {
+    if (!shouldHoldWakeLock()) {
+        await releaseWakeLock();
+        return;
+    }
+    if ((wakeLockSentinel && !wakeLockSentinel.released) || wakeLockRequestPending) {
+        updateWakeLockUI();
+        return;
+    }
+    wakeLockRequestPending = true;
+    try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        wakeLockRequestPending = false;
+        if (!shouldHoldWakeLock()) {
+            sentinel.release().catch(() => {});
+            updateWakeLockUI();
+            return;
+        }
+        wakeLockSentinel = sentinel;
+        sentinel.addEventListener('release', () => {
+            if (wakeLockSentinel === sentinel) {
+                wakeLockSentinel = null;
+            }
+            updateWakeLockUI();
+        });
+    } catch (err) {
+        wakeLockRequestPending = false;
+    }
+    updateWakeLockUI();
+}
+
+function updateNotificationStatusUI() {
+    const badge = document.getElementById('notification-status-badge');
+    const enableBtn = document.getElementById('enable-notifications-btn');
+    const testBtn = document.getElementById('test-notification-btn');
+
+    if (!('Notification' in window)) {
+        if (badge) {
+            badge.textContent = 'Unsupported';
+            badge.className = 'status-pill warn';
+        }
+        if (enableBtn) enableBtn.classList.add('hidden');
+        if (testBtn) testBtn.disabled = true;
+        return;
+    }
+
+    const perm = Notification.permission;
+    if (perm === 'granted') {
+        if (badge) {
+            badge.textContent = 'Enabled';
+            badge.className = 'status-pill ok';
+        }
+        if (enableBtn) enableBtn.classList.add('hidden');
+        if (testBtn) testBtn.disabled = false;
+    } else if (perm === 'denied') {
+        if (badge) {
+            badge.textContent = 'Blocked';
+            badge.className = 'status-pill danger';
+        }
+        if (enableBtn) enableBtn.classList.add('hidden');
+        if (testBtn) testBtn.disabled = true;
+    } else {
+        if (badge) {
+            badge.textContent = 'Not enabled';
+            badge.className = 'status-pill warn';
+        }
+        if (enableBtn) enableBtn.classList.remove('hidden');
+        if (testBtn) testBtn.disabled = false;
+    }
+}
+
+function isAppInstalled() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+        || window.navigator.standalone === true;
+}
+
+function updateOfflineUI() {
+    const pill = document.getElementById('offline-indicator');
+    const isOffline = navigator.onLine === false;
+    if (pill) {
+        pill.classList.toggle('hidden', !isOffline);
+    }
+    updatePWAStatusUI();
+}
+
+function updatePWAStatusUI() {
+    const badge = document.getElementById('pwa-status-badge');
+    const installBtn = document.getElementById('install-app-btn');
+    const hint = document.getElementById('pwa-install-hint');
+
+    const installed = isAppInstalled();
+    const offline = navigator.onLine === false;
+    const swControlled = Boolean('serviceWorker' in navigator && navigator.serviceWorker.controller);
+
+    if (installBtn) {
+        installBtn.classList.toggle('hidden', installed || !deferredInstallPrompt);
+    }
+
+    if (badge) {
+        if (offline) {
+            badge.textContent = swControlled ? 'Offline ready' : 'Offline';
+            badge.className = swControlled ? 'status-pill ok' : 'status-pill warn';
+        } else if (installed) {
+            badge.textContent = 'Installed';
+            badge.className = 'status-pill ok';
+        } else if (deferredInstallPrompt) {
+            badge.textContent = 'Install ready';
+            badge.className = 'status-pill ok';
+        } else if (swControlled) {
+            badge.textContent = 'Offline ready';
+            badge.className = 'status-pill ok';
+        } else {
+            badge.textContent = 'Web app';
+            badge.className = 'status-pill neutral';
+        }
+    }
+
+    if (hint) {
+        if (installed) {
+            hint.textContent = 'Installed on this device. Core assets are cached for offline use.';
+        } else if (deferredInstallPrompt) {
+            hint.textContent = 'Install Focus Timer for full-screen standalone mode, offline support, and reliable notifications.';
+        } else {
+            hint.textContent = 'Core app assets are cached for offline use. On iOS Safari, tap Share → Add to Home Screen to install.';
+        }
+    }
+}
+
+function syncAllTimersOnResume() {
+    const now = Date.now();
+    tickBackgroundTimers(now);
+
+    if (activeRun && isViewingActiveRun()) {
+        const catState = categoryStates[activeRun.category];
+        if (activeRun.mode === 'flowtime') {
+            elapsedFlowtime = Math.max(0, Math.floor((now - activeRun.expectedStartTime) / 1000));
+            if (catState) catState.elapsedFlowtime = elapsedFlowtime;
+        } else if (activeRun.mode === 'stopwatch') {
+            timeLeft = Math.max(0, Math.floor((now - activeRun.expectedStartTime) / 1000));
+            if (catState) catState.timeLeft = timeLeft;
+        } else if (activeRun.mode === 'deadline') {
+            timeLeft = deadlineTarget ? Math.max(0, Math.floor((deadlineTarget - now) / 1000)) : 0;
+            if (catState) catState.timeLeft = timeLeft;
+        } else if (activeRun.expectedEndTime) {
+            timeLeft = Math.ceil((activeRun.expectedEndTime - now) / 1000);
+            if (catState) catState.timeLeft = timeLeft;
+            if (isIntervalMode(activeRun.mode)) {
+                let guard = 0;
+                while (activeRun && timeLeft <= 0 && guard++ < 60) {
+                    const ended = handleIntervalTick(now);
+                    if (ended) break;
+                    if (activeRun && activeRun.expectedEndTime) {
+                        timeLeft = Math.ceil((activeRun.expectedEndTime - now) / 1000);
+                    }
+                }
+            }
+        }
+        updateDisplay();
+    }
+
+    // Catch up Kitchen multi-timers immediately after background sleep
+    let multiChanged = false;
+    multiTimers.forEach(timer => {
+        if (timer.isRunning && timer.expectedEndTime) {
+            timer.timeLeft = Math.max(0, Math.ceil((timer.expectedEndTime - now) / 1000));
+            if (timer.timeLeft <= 0) {
+                timer.isRunning = false;
+                timer.expectedEndTime = null;
+                playMultiTimerSound(timer.name);
+                recordTimerCompletion({
+                    source: 'multi',
+                    category: 'kitchen',
+                    mode: 'multi',
+                    name: timer.name,
+                    durationSeconds: timer.totalDuration || timer.duration || 0
+                });
+                multiChanged = true;
+            }
+            updateTimerCard(timer.id);
+        }
+    });
+    if (multiChanged) {
+        saveMultiTimers();
+        updateCategoryRunningIndicators();
+    }
+
+    // Catch up Grill Master timers immediately after background sleep
+    let grillChanged = false;
+    grillTimers.forEach(timer => {
+        if (timer.isRunning && timer.expectedEndTime) {
+            timer.timeLeft = Math.max(0, Math.ceil((timer.expectedEndTime - now) / 1000));
+            if (timer.timeLeft <= 0) {
+                timer.isRunning = false;
+                timer.expectedEndTime = null;
+                playGrillSound(timer.name);
+                recordTimerCompletion({
+                    source: 'grill',
+                    category: 'kitchen',
+                    mode: 'grill',
+                    name: timer.name,
+                    durationSeconds: timer.totalDuration || timer.duration || 0
+                });
+                grillChanged = true;
+            }
+            updateGrillCard(timer.id);
+        }
+    });
+    if (grillChanged) {
+        saveGrillTimers();
+        updateCategoryRunningIndicators();
+    }
+
+    updateCategoryTimerTabTimes();
+    updateActiveTimerBanner();
+    syncWakeLock();
+}
+
+function initReliabilityFeatures() {
+    const testSoundBtn = document.getElementById('test-sound-btn');
+    const enableNotificationsBtn = document.getElementById('enable-notifications-btn');
+    const testNotificationBtn = document.getElementById('test-notification-btn');
+    const wakeLockToggle = document.getElementById('wake-lock-toggle');
+    const wakeLockScopeSelect = document.getElementById('wake-lock-scope-select');
+    const installAppBtn = document.getElementById('install-app-btn');
+
+    if (testSoundBtn) {
+        testSoundBtn.addEventListener('click', () => {
+            unlockAudio();
+            playFeedback('completion', { force: true });
+        });
+    }
+
+    if (enableNotificationsBtn) {
+        enableNotificationsBtn.addEventListener('click', async () => {
+            await requestNotificationPermission();
+            updateNotificationStatusUI();
+        });
+    }
+
+    if (testNotificationBtn) {
+        testNotificationBtn.addEventListener('click', async () => {
+            unlockAudio();
+            if ('Notification' in window && Notification.permission === 'default') {
+                await requestNotificationPermission();
+            }
+            await sendAppNotification('Focus Timer', 'Notifications are working! You will be alerted when timers end.', { tag: 'timer-test' });
+            updateNotificationStatusUI();
+        });
+    }
+
+    if (wakeLockToggle) {
+        wakeLockToggle.addEventListener('change', () => {
+            wakeLockPrefs.enabled = wakeLockToggle.checked;
+            saveWakeLockPrefs();
+            syncWakeLock();
+        });
+    }
+
+    if (wakeLockScopeSelect) {
+        wakeLockScopeSelect.addEventListener('change', () => {
+            wakeLockPrefs.scope = wakeLockScopeSelect.value === 'sport-kitchen' ? 'sport-kitchen' : 'all';
+            saveWakeLockPrefs();
+            syncWakeLock();
+        });
+    }
+
+    if (installAppBtn) {
+        installAppBtn.addEventListener('click', async () => {
+            if (!deferredInstallPrompt) return;
+            deferredInstallPrompt.prompt();
+            try {
+                await deferredInstallPrompt.userChoice;
+            } catch (err) {
+                // Ignore dismissed prompt errors
+            }
+            deferredInstallPrompt = null;
+            updatePWAStatusUI();
+        });
+    }
+
+    // Unlock audio on the first user interaction anywhere in the app
+    const firstUnlock = () => unlockAudio();
+    document.addEventListener('pointerdown', firstUnlock, { once: true, passive: true });
+    document.addEventListener('keydown', firstUnlock, { once: true, passive: true });
+
+    // Background tab return & phone unlock catch-up + Wake Lock re-acquisition
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            syncAllTimersOnResume();
+        } else {
+            updateWakeLockUI();
+        }
+    });
+    window.addEventListener('focus', () => {
+        syncAllTimersOnResume();
+    });
+
+    // Online / offline status updates
+    window.addEventListener('online', updateOfflineUI);
+    window.addEventListener('offline', updateOfflineUI);
+
+    // PWA installability lifecycle
+    window.addEventListener('beforeinstallprompt', (event) => {
+        event.preventDefault();
+        deferredInstallPrompt = event;
+        updatePWAStatusUI();
+    });
+    window.addEventListener('appinstalled', () => {
+        deferredInstallPrompt = null;
+        updatePWAStatusUI();
+    });
+
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            updatePWAStatusUI();
+        });
+    }
+
+    updateNotificationStatusUI();
+    updateWakeLockUI();
+    updateOfflineUI();
+    syncWakeLock();
+}
 
 // Boot
 loadRecentCompletions();

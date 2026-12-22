@@ -98,9 +98,12 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Inline Editing**: Click any task to edit its text.
 - **Auto-Advance**: Automatically switch to the next task upon completion.
 
-### 🔔 Notifications
-- **Audio & Visual Alerts**: Plays sound and sends browser notifications when timers end.
-- **PWA Support**: Installable on Android/iOS/Desktop with offline support and automated update notifications.
+### 🔔 Notifications, Wake Lock & PWA (v1.23.0)
+- **Browser & Service Worker Notifications**: Prefers `ServiceWorkerRegistration.showNotification` on mobile and installed PWAs (with vibration, tags, and `notificationclick` window focusing) so alerts arrive when you switch tabs or lock your phone. Kitchen Multi-Timer and Grill Master notifications fire even when master sound is muted. Includes permission status, **Enable Notifications**, and **Test Notification** controls in Settings → Audio & Goals.
+- **Offline & Background Audio Resilience**: Unlocks audio on first user gesture and includes a built-in 3-note Web Audio API chime fallback whenever the external alarm MP3 is unavailable or blocked offline. Includes a **Test Sound** button in Settings → Audio & Goals.
+- **Screen Wake Lock**: Keeps the screen awake during workouts, cooking, or any running timer (configurable scope: **Any running timer** or **Sport & Kitchen only** in Settings → Audio & Goals). Automatically releases when idle/paused and re-acquires when returning to the app, with live status pills in Settings and the workspace header.
+- **Installable Offline-Capable PWA**: Genuine exact-size PNG icons (`64×64` favicon, `192×192`, `512×512` with `any` and `maskable` manifest entries), complete manifest metadata (`id`, `scope`, `categories`, `standalone`), hardened Service Worker precaching all core local assets independently of external CDNs, offline navigation fallback to cached `index.html`, first-install claim guard (no spurious reload), `beforeinstallprompt` **Install App** button, and live `Offline` / `Offline ready` status indicators.
+- **Background Tab & Phone Unlock Catch-Up**: Immediately reconciles main, interval/sets, Kitchen multi-timer, and Grill Master timers on `visibilitychange` and `focus` so missed completions alert promptly after deep sleep or tab throttling.
 ### 🛡️ Reliability & Precision
 - **High-Precision Timers**: Transitioned to timestamp-based (`Date.now()`) logic (v1.17+).
   - Timers remain 100% accurate even in background tabs or when the phone screen is off.
@@ -150,7 +153,7 @@ Yes. A routine runs on its own transient timer and appears as one routine card i
 I've added a version log to the console. 
 1. Open Developer Tools (F12 or Right Click -> Inspect).
 2. Go to the "Console" tab.
-3. Look for the message: `Pomodoro Timer v1.21.0 (Build ...) - Loaded`.
+3. Look for the message: `Pomodoro Timer v1.23.0 (Build ...) - Loaded`.
 
 **How do I clear the cache for localhost?**
 Browsers sometimes hold onto old files. To force a refresh:
@@ -176,6 +179,9 @@ We have a comprehensive plan to evolve this tool into a productivity powerhouse.
 - **3. Notifications & Alerts**
     - [x] Sound when session ends
     - [x] Browser notification visual alert
+    - [x] Service Worker notifications for background tabs and locked phones (v1.23.0)
+    - [x] Offline Web Audio chime fallback when external alarm audio is blocked (v1.23.0)
+    - [x] Screen Wake Lock to keep the display on while a timer runs (v1.23.0)
 - **4. Session Counter**
     - [x] Track completed Pomodoro cycles (e.g., "Pomodoro #1, #2") in real-time above the timer (v1.11+).
 - **5. Minimal UI**
@@ -263,6 +269,8 @@ We have a comprehensive plan to evolve this tool into a productivity powerhouse.
     - [ ] **Calendar & Task Manager sync**: Integration with Google Calendar, Trello, and Asana.
 - **19. Offline & Reliability**
     - [x] Full offline mode support
+    - [x] Installable PWA with exact-size icons and Install App prompt (v1.23.0)
+    - [x] Reliable offline navigation fallback and core asset precaching (v1.23.0)
     - [ ] Battery-efficient background workers
 - **20. Reliability**
     - [x] **High-Precision Timers**: Timestamp-based logic for zero-drift in background (v1.17+).
@@ -283,7 +291,7 @@ This repository uses `just` to enforce standards.
 - **AI-Agent Ready**: Follows rules defined in the `.agent/rules` directory.
 
 ### 🧪 Automated Testing (v1.18+)
-- **Comprehensive Test Suite**: 72 Playwright tests covering all core and specialty modes, contextual navigation, background timer preservation, reusable routine management and execution, timer isolation, persistence and recovery, history details, and desktop/tablet/mobile responsiveness.
+- **Comprehensive Test Suite**: 85 Playwright tests covering all core and specialty modes, contextual navigation, background timer preservation, reusable routine management and execution, timer isolation, persistence and recovery, history details, PWA installability, offline loading, browser notifications, background audio fallback, Screen Wake Lock, and desktop/tablet/mobile responsiveness.
 - **Environment Stability**: Optimized for execution in high-resource environments (e.g., WSL2) with specialized stability handling for CSS transitions.
 - **Regression Prevention**: Automated verification of:
     - High-precision timestamp-based timers.

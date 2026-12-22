@@ -204,6 +204,8 @@
                     <div class="context-badges-row">
                         <span id="category-badge" class="category-badge">Focus</span>
                         <span id="timer-status-badge" class="status-badge ready">Ready</span>
+                        <span id="offline-indicator" class="header-status-pill offline hidden" title="You are offline — timers and local audio still work" aria-live="polite">Offline</span>
+                        <span id="wake-lock-indicator" class="header-status-pill wake-lock hidden" title="Screen Wake Lock is active — keeping display on" aria-live="polite">Awake</span>
                     </div>
                     <h1 class="title" id="title-display">Focus</h1>
                     <p id="category-subtitle" class="category-subtitle">Deep work, structured breaks &amp; task queue</p>
@@ -984,6 +986,52 @@
                             <span class="slider round"></span>
                         </label>
                     </div>
+                    <div class="reliability-actions-row">
+                        <button id="test-sound-btn" class="btn-chip subtle" type="button">Test Sound</button>
+                    </div>
+                    <p class="setting-help-text">Includes a built-in offline chime fallback if external audio is unavailable. Locked phones may limit web audio; keep Notifications enabled for reliable alerts.</p>
+
+                    <div class="section-title">Browser Notifications</div>
+                    <div class="setting-status-row">
+                        <span>Permission status</span>
+                        <span id="notification-status-badge" class="status-pill neutral">Checking…</span>
+                    </div>
+                    <div class="reliability-actions-row">
+                        <button id="enable-notifications-btn" class="btn-chip" type="button">Enable Notifications</button>
+                        <button id="test-notification-btn" class="btn-chip subtle" type="button">Test Notification</button>
+                    </div>
+                    <p class="setting-help-text">Uses Service Worker notifications on mobile and installed PWAs so alerts arrive when you switch tabs or lock your phone.</p>
+
+                    <div class="section-title">Screen Wake Lock</div>
+                    <div class="setting-status-row">
+                        <span>Display lock status</span>
+                        <span id="wake-lock-status-badge" class="status-pill neutral">Standby</span>
+                    </div>
+                    <div class="setting-group toggle-group">
+                        <label for="wake-lock-toggle">Keep Screen Awake</label>
+                        <label class="switch">
+                            <input type="checkbox" id="wake-lock-toggle" checked>
+                            <span class="slider round"></span>
+                        </label>
+                    </div>
+                    <div class="setting-group">
+                        <label for="wake-lock-scope-select">Keep Awake For</label>
+                        <select id="wake-lock-scope-select" class="select-input">
+                            <option value="all">Any running timer</option>
+                            <option value="sport-kitchen">Sport &amp; Kitchen only</option>
+                        </select>
+                    </div>
+                    <p class="setting-help-text">Prevents the screen from dimming while cooking or working out. Re-acquires automatically when returning to the app.</p>
+
+                    <div class="section-title">Install &amp; Offline (PWA)</div>
+                    <div class="setting-status-row">
+                        <span>App status</span>
+                        <span id="pwa-status-badge" class="status-pill neutral">Checking…</span>
+                    </div>
+                    <div class="reliability-actions-row">
+                        <button id="install-app-btn" class="btn-chip hidden" type="button">Install App</button>
+                    </div>
+                    <p id="pwa-install-hint" class="setting-help-text">Core app assets are cached for offline use. On iOS Safari, tap Share → Add to Home Screen to install.</p>
 
                     <div class="section-title">Focus Goals</div>
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
@@ -1357,8 +1405,14 @@
                     .catch(err => console.log('Service Worker registration failed', err));
             });
 
+            let hadController = Boolean(navigator.serviceWorker.controller);
             let refreshing = false;
             navigator.serviceWorker.addEventListener('controllerchange', () => {
+                // Only reload when upgrading from an existing Service Worker, not on first claim.
+                if (!hadController) {
+                    hadController = true;
+                    return;
+                }
                 if (refreshing) return;
                 refreshing = true;
                 window.location.reload();
