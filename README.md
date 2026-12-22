@@ -14,6 +14,14 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Session Flow**: Automatic transitions between Work, Short Break, and Long Break with **Granular Auto-Start Options** (v1.12+).
 - **Goal Tracking**: Set daily and weekly focus goals with visual progress bars (v1.8+).
 
+### 🔁 Reusable Routines
+- **Routine Library (v1.21.0)**: Create, edit, favourite, search, filter, duplicate and delete reusable routines from the Routines destination in the sidebar and mobile actions. Five built-in examples are included: Morning Reset, Deep Work Session, Quick Workout, Cooking Dinner and Evening Wind Down.
+- **Extensible Step Model (v1.21.0)**: Build routines from Countdown, Stopwatch, Manual, Breathing, Grounding, Micro-Break, Interval, Cooking, Sharing Turns, Focus, Short Break and Long Break steps. Each step stores an ID, name, description, category, type, duration, preparation and completion instructions, sound and notification preferences, transition behaviour, skippable and repeatable flags plus an extensible config object.
+- **Guided Execution (v1.21.0)**: The execution panel shows the routine name, current step, step count, category and type, live timer, step and overall progress, next step, estimated remaining time and elapsed time. Controls cover start, pause and resume, skip, previous step, restart, confirmed stop, manual step completion, stopwatch finish and confirmation gates between steps.
+- **Timer Engine Isolation (v1.21.0)**: Routine steps reuse the shared timestamp timer engine through a transient routine timer that stays out of category timer tabs and independent timer session storage. Independent timers keep running untouched. Active Timers shows exactly one card for the active routine step with routine association, Pause or Resume or Continue, Open execution and Stop Routine.
+- **Persistence and Recovery (v1.21.0)**: Routines, settings and the active execution are stored separately. Starting a routine snapshots the routine so later edits or deletion never corrupt the running execution. Reloads restore paused steps exactly and recover expired steps using auto advance or confirm transitions.
+- **Routine History (v1.21.0)**: Every routine execution records one structured history entry with status, total duration and per step results plus one recent completion entry. Step details stay in history after the source routine is edited or deleted, and execution IDs prevent duplicates.
+
 ### 🧘 Health & Wellness
 - **Breathing Exercises**: Guided breathing sessions with dual-ring visualization and phase countdown (v1.13+).
   - **Micro-Reset** (1 min): 2-1-4 breathing.
@@ -66,10 +74,11 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Daily & Weekly Summaries**: Ultra-robust date tracking with Monday-start weeks.
 
 ### 🎨 Design & UX
-- **Global Active Timers Dashboard (v1.19.5)**: New sidebar and mobile destination that aggregates every running and paused timer across all categories in one place. Cards show live remaining time, progress, status, optional start and finish times, and quick controls for pause, resume, reset, stop, add or subtract time, plus Open to jump straight back to the timer in its category. Includes running, paused and completed counts, a recently completed section, smart sorting (running first, closest to completion near the top), and a responsive layout with secondary actions tucked into an accessible menu on mobile.
+- **Global Active Timers Dashboard (v1.19.5)**: New sidebar and mobile destination that aggregates every running and paused timer across all categories in one place, including the active step of a running routine. Cards show live remaining time, progress, status, optional start and finish times, and quick controls for pause, resume, reset, stop, add or subtract time, plus Open to jump straight back to the timer in its category. Includes running, paused and completed counts, a recently completed section, smart sorting (running first, closest to completion near the top), and a responsive layout with secondary actions tucked into an accessible menu on mobile.
 - **Accurate Pause Sync (v1.19.5)**: Pausing a Kitchen multi-timer or grill timer now stores the live remaining time immediately, so progress stays correct even when a timer is paused between loop ticks.
 - **Help & Guide (v1.19.6)**: A dedicated Guide tab in Settings explains every category, its modes, the Active Timers dashboard, timestamp-based accuracy and quick tips. Open it from the sidebar Help button or the "How timers work" link on the dashboard.
 - **Independent Timers (v1.20.0)**: Main timers no longer pause each other. Starting a timer in another category, or another timer in the same category, leaves every other timer running. The running timer banner names the closest background timer and reports how many other timers are running, while Active Timers aggregates all of them.
+- **Reusable Routines in Active Timers (v1.21.0)**: A running routine surfaces one routine card for its active step with the routine name, step count, timer, progress and actions to pause, resume, continue, open execution or stop the routine. Independent timers are never paused or replaced by routine execution.
 - **Contextual Activity Layout (v1.19.3+)**: Dedicated activity navigation (desktop sidebar & compact mobile/tablet top bar) that adapts the workspace per category (Focus, Health, Sport, Kitchen, Utility, Family) while moving History and Settings to secondary navigation.
 - **Non-Destructive Category Switching (v1.19.3+)**: Running timers keep ticking in the background when browsing other categories, surfaced via a live status banner with one-click Return/Pause, plus full state & category persistence across refreshes.
 - **Glassmorphism Design**: Modern UI with calm gradient backgrounds and accessible theme contrast.
@@ -90,6 +99,7 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **High-Precision Timers**: Transitioned to timestamp-based (`Date.now()`) logic (v1.17+).
   - Timers remain 100% accurate even in background tabs or when the phone screen is off.
   - Eliminated "drift" caused by browser throttling of background intervals.
+- **Local Persistence (v1.21.0)**: Routines use `pomodoroRoutines`, routine settings use `pomodoroRoutineSettings` and the active execution uses `pomodoroActiveRoutine`. Built-in examples seed only when routine storage is first created, so deleted examples stay deleted. Routine history entries are stored in `pomodoroHistory` with per step details.
 
 1. **Local Server (Recommended)**:
    Browser notifications often require the site to be served over HTTP/HTTPS, not `file://`.
@@ -127,11 +137,14 @@ Check out our **[Deployment Guide](DEPLOYMENT.md)** for easy instructions on how
 **Can Focus and Sport run at the same time?**
 Yes. Every category supports up to six independent timers, and different categories can all run timers at the same time. Starting or resuming a timer never pauses another one. Use the timer tabs above the timer stage to switch between timers in the same category, then open Active Timers to see everything that is running or paused. Kitchen multi-timers and grill timers remain independent as well.
 
+**Can I run a routine while other timers are running?**
+Yes. A routine runs on its own transient timer and appears as one routine card in Active Timers for its active step. Independent timers and category tabs are left alone. Starting another routine stops the previous one after confirmation, and each routine step exposes its own category and type in the execution panel and Active Timers.
+
 **How do I make sure I have the latest version?**
 I've added a version log to the console. 
 1. Open Developer Tools (F12 or Right Click -> Inspect).
 2. Go to the "Console" tab.
-3. Look for the message: `Pomodoro Timer v1.20.0 (Build ...) - Loaded`.
+3. Look for the message: `Pomodoro Timer v1.21.0 (Build ...) - Loaded`.
 
 **How do I clear the cache for localhost?**
 Browsers sometimes hold onto old files. To force a refresh:
@@ -225,6 +238,7 @@ We have a comprehensive plan to evolve this tool into a productivity powerhouse.
     - [x] **Grill Master**: Multi-timer grill dashboard with food presets and custom timers (v1.19.2).
     - [x] **Multi-Timer Dashboard**: Run multiple independent timers simultaneously. Now supports **Inline Editing** (click time to change) and distinct visual styles (v1.16+).
     - [x] **Multiple Timers per Category**: Keep up to six named timers in each category and aggregate them in Active Timers (v1.20+).
+    - [x] **Reusable Routines**: Save, edit and launch reusable multisection routines with guided steps and structured history (v1.21+).
     - [x] **Deadline Timer**: Track time remaining until a specific deadline.
     - [x] **Sharing Turns (Children)**: Turn-based timer for items, featuring name display, overtime counting, and configurable auto-transition (v1.16+).
 - **15. Distraction Management**
@@ -263,10 +277,11 @@ This repository uses `just` to enforce standards.
 - **AI-Agent Ready**: Follows rules defined in the `.agent/rules` directory.
 
 ### 🧪 Automated Testing (v1.18+)
-- **Comprehensive Test Suite**: 31 Playwright tests covering all core and specialty modes, contextual navigation, background timer preservation, and desktop/tablet/mobile responsiveness.
+- **Comprehensive Test Suite**: 72 Playwright tests covering all core and specialty modes, contextual navigation, background timer preservation, reusable routine management and execution, timer isolation, persistence and recovery, history details, and desktop/tablet/mobile responsiveness.
 - **Environment Stability**: Optimized for execution in high-resource environments (e.g., WSL2) with specialized stability handling for CSS transitions.
 - **Regression Prevention**: Automated verification of:
     - High-precision timestamp-based timers.
     - Mode-specific UI states (Breathing phases, Interval configurations).
     - Data persistence in `localStorage`.
     - Turn management and history recording.
+    - Routine library filters, editor validation, execution controls, step recovery, Active Timers integration and structured routine history.

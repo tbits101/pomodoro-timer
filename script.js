@@ -38,7 +38,8 @@ const MODE_NAME_MAP = {
     cooking: 'Cook Timer',
     countdown: 'Timer',
     deadline: 'Deadline',
-    turns: 'Sharing Turns'
+    turns: 'Sharing Turns',
+    routine: 'Routine'
 };
 
 const EDITABLE_TIME_MODES = new Set(['focus', 'short', 'long', 'countdown', 'cooking', 'microbreak', 'turns']);
@@ -197,8 +198,14 @@ function initializeCategoryTimers() {
     if (!currentTimerId) currentTimerId = activeTimerIds.focus || null;
 }
 
-function getAllTimers() {
+function getIndependentTimers() {
     return Object.keys(categoryTimers).flatMap(category => categoryTimers[category] || []);
+}
+
+function getAllTimers() {
+    const timers = getIndependentTimers();
+    if (routineStepTimer) timers.push(routineStepTimer);
+    return timers;
 }
 
 function getTimerById(id) {
@@ -224,7 +231,7 @@ function createTimerId(category) {
 
 function uniqueTimerName(baseName, excludeId = null) {
     const existing = new Set(
-        getAllTimers()
+        getIndependentTimers()
             .filter(timer => timer.id !== excludeId)
             .map(timer => timer.name)
     );
@@ -288,7 +295,7 @@ function isTimerSelected(timer) {
 }
 
 function getAllRunningTimers() {
-    return getAllTimers().filter(timer => Boolean(timer.run));
+    return getIndependentTimers().filter(timer => Boolean(timer.run));
 }
 
 function anyMainTimerRunning() {
@@ -465,6 +472,1760 @@ try {
     cookingDurationMins = 10;
 }
 
+// ==================== Reusable Routines State ====================
+// Routines: reusable sequences of timer steps.
+// { id, name, description, icon, category, steps, createdAt, updatedAt, stepCount, estimatedDurationSeconds, tags, favorite, builtIn }
+let routines = [];
+// Active routine execution state. The routine snapshot is frozen at start so edits
+// or deletion of the library routine cannot corrupt a running execution.
+let activeRoutine = null;
+// Dedicated transient timer owned by the active routine step. It is excluded from
+// categoryTimers and timer-session persistence, but is exposed through getAllTimers()
+// so the shared timestamp engine, ticker, and Active Timers model process it.
+let routineStepTimer = null;
+// Execution behaviour defaults (configurable per routine or globally).
+let routineSettings = {
+    autoAdvance: true,
+    playStepSound: true,
+    showStepNotification: true,
+    transitionCountdown: 0,
+    allowSkip: true,
+    allowRestart: true
+};
+const STORAGE_KEY_ROUTINES = 'pomodoroRoutines';
+const STORAGE_KEY_ROUTINE_SETTINGS = 'pomodoroRoutineSettings';
+const STORAGE_KEY_ACTIVE_ROUTINE = 'pomodoroActiveRoutine';
+const ROUTINE_STEP_TYPE_COUNTDOWN = 'countdown';
+const ROUTINE_STEP_TYPE_STOPWATCH = 'stopwatch';
+const ROUTINE_STEP_TYPE_MANUAL = 'manual';
+const ROUTINE_STEP_TYPE_BREATH = 'breath';
+const ROUTINE_STEP_TYPE_GROUNDING = 'grounding';
+const ROUTINE_STEP_TYPE_MICROBREAK = 'microbreak';
+const ROUTINE_STEP_TYPE_INTERVAL = 'interval';
+const ROUTINE_STEP_TYPE_COOKING = 'cooking';
+const ROUTINE_STEP_TYPE_TURNS = 'turns';
+const ROUTINE_STEP_TYPE_FOCUS = 'focus';
+const ROUTINE_STEP_TYPE_SHORT = 'short';
+const ROUTINE_STEP_TYPE_LONG = 'long';
+
+const ROUTINE_STEP_TYPES = [
+    { value: ROUTINE_STEP_TYPE_COUNTDOWN, label: 'Countdown', mode: 'countdown' },
+    { value: ROUTINE_STEP_TYPE_STOPWATCH, label: 'Stopwatch', mode: 'stopwatch' },
+    { value: ROUTINE_STEP_TYPE_MANUAL, label: 'Manual step', mode: 'manual' },
+    { value: ROUTINE_STEP_TYPE_BREATH, label: 'Breathing', mode: 'breath' },
+    { value: ROUTINE_STEP_TYPE_GROUNDING, label: 'Grounding', mode: 'grounding' },
+    { value: ROUTINE_STEP_TYPE_MICROBREAK, label: 'Micro-Break', mode: 'microbreak' },
+    { value: ROUTINE_STEP_TYPE_INTERVAL, label: 'Interval', mode: 'interval' },
+    { value: ROUTINE_STEP_TYPE_COOKING, label: 'Cooking', mode: 'cooking' },
+    { value: ROUTINE_STEP_TYPE_TURNS, label: 'Sharing Turns', mode: 'turns' },
+    { value: ROUTINE_STEP_TYPE_FOCUS, label: 'Focus', mode: 'focus' },
+    { value: ROUTINE_STEP_TYPE_SHORT, label: 'Short Break', mode: 'short' },
+    { value: ROUTINE_STEP_TYPE_LONG, label: 'Long Break', mode: 'long' }
+];
+
+const ROUTINE_STEP_TYPE_LOOKUP = Object.fromEntries(ROUTINE_STEP_TYPES.map(item => [item.value, item]));
+
+const ROUTINE_STEP_TYPE_CATEGORY = {
+    [ROUTINE_STEP_TYPE_COUNTDOWN]: 'utility',
+    [ROUTINE_STEP_TYPE_STOPWATCH]: 'sport',
+    [ROUTINE_STEP_TYPE_MANUAL]: 'utility',
+    [ROUTINE_STEP_TYPE_BREATH]: 'health',
+    [ROUTINE_STEP_TYPE_GROUNDING]: 'health',
+    [ROUTINE_STEP_TYPE_MICROBREAK]: 'health',
+    [ROUTINE_STEP_TYPE_INTERVAL]: 'sport',
+    [ROUTINE_STEP_TYPE_COOKING]: 'kitchen',
+    [ROUTINE_STEP_TYPE_TURNS]: 'family',
+    [ROUTINE_STEP_TYPE_FOCUS]: 'focus',
+    [ROUTINE_STEP_TYPE_SHORT]: 'focus',
+    [ROUTINE_STEP_TYPE_LONG]: 'focus'
+};
+
+const ROUTINE_STEP_TYPE_DEFAULTS = {
+    [ROUTINE_STEP_TYPE_COUNTDOWN]: { durationSeconds: 5 * 60, name: 'Countdown', description: 'A focused countdown block.' },
+    [ROUTINE_STEP_TYPE_STOPWATCH]: { durationSeconds: 0, name: 'Stopwatch', description: 'Open-ended step. Finish when you are ready.' },
+    [ROUTINE_STEP_TYPE_MANUAL]: { durationSeconds: 0, name: 'Manual Step', description: 'Complete this step manually when you are done.' },
+    [ROUTINE_STEP_TYPE_BREATH]: { durationSeconds: 60, name: 'Breathing', description: 'Calm breathing to reset.' },
+    [ROUTINE_STEP_TYPE_GROUNDING]: { durationSeconds: 5 * 60, name: 'Grounding', description: 'Sensory grounding exercise.' },
+    [ROUTINE_STEP_TYPE_MICROBREAK]: { durationSeconds: 60, name: 'Micro-Break', description: 'A quick recovery break.' },
+    [ROUTINE_STEP_TYPE_INTERVAL]: { durationSeconds: 40, name: 'Interval', description: 'Timed interval block.' },
+    [ROUTINE_STEP_TYPE_COOKING]: { durationSeconds: 10 * 60, name: 'Cooking', description: 'Timed cooking step.' },
+    [ROUTINE_STEP_TYPE_TURNS]: { durationSeconds: 10 * 60, name: 'Sharing Turns', description: 'Timed sharing turn.' },
+    [ROUTINE_STEP_TYPE_FOCUS]: { durationSeconds: 25 * 60, name: 'Focus', description: 'Focused work block.' },
+    [ROUTINE_STEP_TYPE_SHORT]: { durationSeconds: 5 * 60, name: 'Short Break', description: 'Short break.' },
+    [ROUTINE_STEP_TYPE_LONG]: { durationSeconds: 15 * 60, name: 'Long Break', description: 'Long break.' }
+};
+
+const ROUTINE_VARIABLE_DURATION_TYPES = new Set([
+    ROUTINE_STEP_TYPE_STOPWATCH,
+    ROUTINE_STEP_TYPE_MANUAL
+]);
+
+function generateId() {
+    return Date.now().toString(36) + Math.floor(Math.random() * 1000).toString(36).padStart(3, '0');
+}
+
+function isRoutineStepType(type) {
+    return Boolean(type && ROUTINE_STEP_TYPE_LOOKUP[type]);
+}
+
+function isVariableDurationStep(step) {
+    return Boolean(step && ROUTINE_VARIABLE_DURATION_TYPES.has(step.type));
+}
+
+function isRoutineOwnedTimer(timer) {
+    return Boolean(timer && timer.isRoutineTimer);
+}
+
+function isRoutineLive(execution = activeRoutine) {
+    return Boolean(execution && execution.status !== 'completed');
+}
+
+// ==================== Routine Data Model ====================
+
+function getStepTypeLabel(type) {
+    return ROUTINE_STEP_TYPE_LOOKUP[type]?.label || type || 'Countdown';
+}
+
+function getStepCategoryForType(type) {
+    return ROUTINE_STEP_TYPE_CATEGORY[type] || 'utility';
+}
+
+function getStepModeForType(type) {
+    return ROUTINE_STEP_TYPE_LOOKUP[type]?.mode || 'countdown';
+}
+
+function getDefaultStepConfig(type = ROUTINE_STEP_TYPE_COUNTDOWN) {
+    const stepType = isRoutineStepType(type) ? type : ROUTINE_STEP_TYPE_COUNTDOWN;
+    const defaults = ROUTINE_STEP_TYPE_DEFAULTS[stepType];
+    return {
+        id: generateId(),
+        name: defaults.name,
+        description: defaults.description,
+        category: getStepCategoryForType(stepType),
+        type: stepType,
+        durationSeconds: isVariableDurationStep({ type: stepType }) ? 0 : defaults.durationSeconds,
+        preparationInstructions: '',
+        completionInstructions: '',
+        sound: true,
+        notification: true,
+        transitionBehaviour: 'auto',
+        skippable: true,
+        repeatable: false,
+        config: {}
+    };
+}
+
+function normalizeRoutineStep(step, index = 0) {
+    const type = isRoutineStepType(step?.type) ? step.type : ROUTINE_STEP_TYPE_COUNTDOWN;
+    const category = CATEGORY_META[step?.category] ? step.category : getStepCategoryForType(type);
+    const variable = ROUTINE_VARIABLE_DURATION_TYPES.has(type);
+    let durationSeconds = variable ? 0 : parseInt(step?.durationSeconds, 10);
+    if (!variable && (!Number.isFinite(durationSeconds) || durationSeconds < 1)) {
+        durationSeconds = ROUTINE_STEP_TYPE_DEFAULTS[type].durationSeconds;
+    }
+    if (!variable) durationSeconds = Math.min(durationSeconds, 24 * 60 * 60);
+
+    return {
+        id: step?.id ? String(step.id) : generateId(),
+        name: String(step?.name || `Step ${index + 1}`).trim().slice(0, 60) || `Step ${index + 1}`,
+        description: String(step?.description || '').slice(0, 300),
+        category,
+        type,
+        durationSeconds,
+        preparationInstructions: String(step?.preparationInstructions || '').slice(0, 500),
+        completionInstructions: String(step?.completionInstructions || '').slice(0, 500),
+        sound: step?.sound !== false,
+        notification: step?.notification !== false,
+        transitionBehaviour: step?.transitionBehaviour === 'confirm' ? 'confirm' : 'auto',
+        skippable: step?.skippable !== false,
+        repeatable: Boolean(step?.repeatable),
+        config: step?.config && typeof step.config === 'object' && !Array.isArray(step.config)
+            ? { ...step.config }
+            : {}
+    };
+}
+
+function computeRoutineDuration(routine) {
+    if (!routine || !Array.isArray(routine.steps)) return 0;
+    return routine.steps.reduce((total, step) => {
+        if (isVariableDurationStep(step)) return total;
+        const seconds = Number(step.durationSeconds);
+        return total + (Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0);
+    }, 0);
+}
+
+function countVariableDurationSteps(routine) {
+    if (!routine || !Array.isArray(routine.steps)) return 0;
+    return routine.steps.filter(step => isVariableDurationStep(step)).length;
+}
+
+function validateRoutine(routine) {
+    const errors = [];
+    if (!routine || typeof routine !== 'object') {
+        return ['Routine is invalid.'];
+    }
+    const name = String(routine.name || '').trim();
+    if (!name) errors.push('Routine name is required.');
+    if (name.length > 80) errors.push('Routine name must be 80 characters or fewer.');
+    if (routine.category !== undefined && !CATEGORY_META[routine.category]) {
+        errors.push('Routine category is invalid.');
+    }
+    if (!Array.isArray(routine.steps) || routine.steps.length === 0) {
+        errors.push('A routine must have at least one step.');
+        return errors;
+    }
+    if (routine.steps.length > 50) {
+        errors.push('A routine can have at most 50 steps.');
+    }
+    routine.steps.forEach((step, index) => {
+        const stepNum = index + 1;
+        const stepName = String(step?.name || '').trim();
+        if (!stepName) errors.push(`Step ${stepNum} needs a name.`);
+        if (stepName.length > 60) errors.push(`Step ${stepNum} name must be 60 characters or fewer.`);
+        if (!step?.category || !CATEGORY_META[step.category]) {
+            errors.push(`Step ${stepNum} needs a valid category.`);
+        }
+        if (!isRoutineStepType(step?.type)) {
+            errors.push(`Step ${stepNum} has an invalid activity type.`);
+        }
+        if (step?.transitionBehaviour && !['auto', 'confirm'].includes(step.transitionBehaviour)) {
+            errors.push(`Step ${stepNum} has an invalid transition behaviour.`);
+        }
+        const variable = ROUTINE_VARIABLE_DURATION_TYPES.has(step?.type);
+        if (!variable) {
+            const raw = step?.durationSeconds;
+            const parsed = typeof raw === 'number' ? raw : Number(String(raw ?? '').trim());
+            if (!Number.isFinite(parsed) || parsed < 1) {
+                errors.push(`Step ${stepNum} duration must be at least 1 second.`);
+            } else if (parsed > 24 * 60 * 60) {
+                errors.push(`Step ${stepNum} duration cannot exceed 24 hours.`);
+            } else if (!Number.isInteger(parsed)) {
+                errors.push(`Step ${stepNum} duration must be a whole number of seconds.`);
+            }
+        }
+    });
+    return errors;
+}
+
+function createRoutine(options = {}) {
+    const now = Date.now();
+    const sourceSteps = Array.isArray(options.steps) ? options.steps : [];
+    const steps = sourceSteps.map((step, index) => normalizeRoutineStep(step, index));
+    const category = CATEGORY_META[options.category] ? options.category : 'focus';
+    return {
+        id: options.id ? String(options.id) : generateId(),
+        name: (String(options.name || 'New Routine').trim() || 'New Routine').slice(0, 80),
+        description: String(options.description || '').slice(0, 300),
+        icon: String(options.icon || '⏱️').slice(0, 8),
+        category,
+        steps,
+        createdAt: Number(options.createdAt) || now,
+        updatedAt: Number(options.updatedAt) || now,
+        stepCount: steps.length,
+        estimatedDurationSeconds: computeRoutineDuration({ steps }),
+        tags: Array.isArray(options.tags) ? options.tags.map(tag => String(tag)).slice(0, 12) : [],
+        favorite: Boolean(options.favorite),
+        builtIn: Boolean(options.builtIn)
+    };
+}
+
+function getRoutineById(id) {
+    return routines.find(routine => routine.id === id) || null;
+}
+
+function getUniqueRoutineName(baseName) {
+    const base = String(baseName || 'Routine').trim().slice(0, 80) || 'Routine';
+    let candidate = base;
+    let counter = 2;
+    while (routines.some(routine => routine.name === candidate)) {
+        const suffix = ` (${counter})`;
+        candidate = `${base.slice(0, 80 - suffix.length)}${suffix}`;
+        counter += 1;
+    }
+    return candidate;
+}
+
+function addRoutine(routine) {
+    const errors = validateRoutine(routine);
+    if (errors.length > 0) {
+        return { ok: false, errors, routine: null };
+    }
+    const normalized = createRoutine({ ...routine, updatedAt: Date.now() });
+    if (routines.some(existing => existing.id === normalized.id)) {
+        normalized.id = generateId();
+    }
+    routines.push(normalized);
+    saveRoutines();
+    return { ok: true, errors: [], routine: normalized };
+}
+
+function updateRoutine(id, changes) {
+    const index = routines.findIndex(routine => routine.id === id);
+    if (index === -1) {
+        return { ok: false, errors: ['Routine not found.'], routine: null };
+    }
+    const existing = routines[index];
+    const merged = {
+        ...existing,
+        ...changes,
+        id,
+        createdAt: existing.createdAt,
+        builtIn: existing.builtIn,
+        updatedAt: Date.now()
+    };
+    const errors = validateRoutine(merged);
+    if (errors.length > 0) {
+        return { ok: false, errors, routine: null };
+    }
+    const normalized = createRoutine(merged);
+    routines[index] = normalized;
+    saveRoutines();
+    return { ok: true, errors: [], routine: normalized };
+}
+
+function duplicateRoutine(id) {
+    const existing = getRoutineById(id);
+    if (!existing) return null;
+    const baseName = `${existing.name} (Copy)`;
+    const copy = createRoutine({
+        ...JSON.parse(JSON.stringify(existing)),
+        id: generateId(),
+        name: getUniqueRoutineName(baseName),
+        steps: existing.steps.map(step => ({ ...JSON.parse(JSON.stringify(step)), id: generateId() })),
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        builtIn: false
+    });
+    routines.push(copy);
+    saveRoutines();
+    return copy;
+}
+
+function deleteRoutine(id) {
+    const index = routines.findIndex(routine => routine.id === id);
+    if (index === -1) return false;
+    // A running execution keeps its own snapshot, so deleting the library routine
+    // never corrupts the active execution.
+    routines.splice(index, 1);
+    saveRoutines();
+    return true;
+}
+
+function toggleFavorite(id) {
+    const routine = getRoutineById(id);
+    if (!routine) return false;
+    routine.favorite = !routine.favorite;
+    routine.updatedAt = Date.now();
+    saveRoutines();
+    return routine.favorite;
+}
+
+function reorderRoutineSteps(routineId, fromIndex, toIndex) {
+    const routine = getRoutineById(routineId);
+    if (!routine) return false;
+    const steps = routine.steps;
+    if (fromIndex < 0 || fromIndex >= steps.length || toIndex < 0 || toIndex >= steps.length) return false;
+    const [moved] = steps.splice(fromIndex, 1);
+    steps.splice(toIndex, 0, moved);
+    routine.updatedAt = Date.now();
+    routine.stepCount = routine.steps.length;
+    routine.estimatedDurationSeconds = computeRoutineDuration(routine);
+    saveRoutines();
+    return true;
+}
+
+function saveRoutines() {
+    try {
+        localStorage.setItem(STORAGE_KEY_ROUTINES, JSON.stringify(routines));
+    } catch (error) {
+        console.log('Routines storage save error', error);
+    }
+}
+
+function loadRoutines() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_ROUTINES);
+        if (raw === null) {
+            routines = getBuiltInRoutines();
+            saveRoutines();
+            return;
+        }
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) {
+            routines = getBuiltInRoutines();
+            saveRoutines();
+            return;
+        }
+        // Preserve an intentionally empty library. Built-in examples are only
+        // seeded when storage is absent; deleted examples stay deleted.
+        routines = parsed
+            .filter(item => item && typeof item === 'object')
+            .map(item => createRoutine(item));
+    } catch (error) {
+        console.log('Routines storage load error', error);
+        routines = getBuiltInRoutines();
+    }
+}
+
+function loadRoutineSettings() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_ROUTINE_SETTINGS);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+                routineSettings = { ...routineSettings, ...parsed };
+            }
+        }
+    } catch (error) {
+        console.log('Routine settings load error', error);
+    }
+}
+
+function saveRoutineSettings() {
+    try {
+        localStorage.setItem(STORAGE_KEY_ROUTINE_SETTINGS, JSON.stringify(routineSettings));
+    } catch (error) {
+        console.log('Routine settings save error', error);
+    }
+}
+
+function getBuiltInRoutines() {
+    const now = Date.now();
+    return [
+        createRoutine({
+            id: 'routine-builtin-morning',
+            name: 'Morning Reset',
+            description: 'A gentle start: breathing, movement, and nourishment.',
+            icon: '🌅',
+            category: 'health',
+            builtIn: true,
+            createdAt: now,
+            updatedAt: now,
+            tags: ['morning', 'wellness'],
+            steps: [
+                {
+                    id: 'routine-morning-breath', name: 'Breathing', category: 'health', type: ROUTINE_STEP_TYPE_BREATH,
+                    durationSeconds: 5 * 60, description: 'Calm, guided breathing to start the day.',
+                    preparationInstructions: 'Sit comfortably and follow the breathing guide.',
+                    skippable: true, transitionBehaviour: 'auto'
+                },
+                {
+                    id: 'routine-morning-stretch', name: 'Stretch', category: 'sport', type: ROUTINE_STEP_TYPE_STOPWATCH,
+                    durationSeconds: 0, description: 'Light stretching to wake up the body.',
+                    preparationInstructions: 'Stand and stretch your arms, legs and back. Finish when ready.',
+                    skippable: true, transitionBehaviour: 'confirm'
+                },
+                {
+                    id: 'routine-morning-breakfast', name: 'Breakfast', category: 'family', type: ROUTINE_STEP_TYPE_MANUAL,
+                    durationSeconds: 0, description: 'Eat a nourishing breakfast.',
+                    preparationInstructions: 'Prepare and eat breakfast without screens, then mark the step complete.',
+                    skippable: false, transitionBehaviour: 'confirm'
+                }
+            ]
+        }),
+        createRoutine({
+            id: 'routine-builtin-deep-work',
+            name: 'Deep Work Session',
+            description: 'Focus, break, focus, long break. The classic rhythm.',
+            icon: '🎯',
+            category: 'focus',
+            builtIn: true,
+            createdAt: now,
+            updatedAt: now,
+            tags: ['work', 'focus'],
+            steps: [
+                {
+                    id: 'routine-deep-focus-1', name: 'Focus 25 min', category: 'focus', type: ROUTINE_STEP_TYPE_FOCUS,
+                    durationSeconds: 25 * 60, description: 'Deep work block.',
+                    skippable: false, transitionBehaviour: 'auto'
+                },
+                {
+                    id: 'routine-deep-short', name: 'Short Break', category: 'focus', type: ROUTINE_STEP_TYPE_SHORT,
+                    durationSeconds: 5 * 60, description: 'Step away from the screen.',
+                    skippable: true, transitionBehaviour: 'auto'
+                },
+                {
+                    id: 'routine-deep-focus-2', name: 'Focus 25 min', category: 'focus', type: ROUTINE_STEP_TYPE_FOCUS,
+                    durationSeconds: 25 * 60, description: 'Second deep work block.',
+                    skippable: false, transitionBehaviour: 'auto'
+                },
+                {
+                    id: 'routine-deep-long', name: 'Long Break', category: 'focus', type: ROUTINE_STEP_TYPE_LONG,
+                    durationSeconds: 15 * 60, description: 'Extended rest before continuing.',
+                    skippable: true, transitionBehaviour: 'confirm'
+                }
+            ]
+        }),
+        createRoutine({
+            id: 'routine-builtin-workout',
+            name: 'Quick Workout',
+            description: 'Warm-up, exercise, recovery and cooldown.',
+            icon: '💪',
+            category: 'sport',
+            builtIn: true,
+            createdAt: now,
+            updatedAt: now,
+            tags: ['sport', 'exercise'],
+            steps: [
+                {
+                    id: 'routine-workout-warmup', name: 'Warm-up', category: 'sport', type: ROUTINE_STEP_TYPE_COUNTDOWN,
+                    durationSeconds: 5 * 60, description: 'Light cardio to warm up.',
+                    skippable: false, transitionBehaviour: 'auto'
+                },
+                {
+                    id: 'routine-workout-exercise', name: 'Exercise', category: 'sport', type: ROUTINE_STEP_TYPE_STOPWATCH,
+                    durationSeconds: 0, description: 'Main exercise block. Finish when done.',
+                    skippable: true, transitionBehaviour: 'confirm'
+                },
+                {
+                    id: 'routine-workout-recovery', name: 'Recovery', category: 'sport', type: ROUTINE_STEP_TYPE_COUNTDOWN,
+                    durationSeconds: 3 * 60, description: 'Active recovery.',
+                    skippable: true, transitionBehaviour: 'auto'
+                },
+                {
+                    id: 'routine-workout-cooldown', name: 'Cooldown', category: 'health', type: ROUTINE_STEP_TYPE_BREATH,
+                    durationSeconds: 3 * 60, description: 'Calm breathing to finish.',
+                    skippable: true, transitionBehaviour: 'auto'
+                }
+            ]
+        }),
+        createRoutine({
+            id: 'routine-builtin-cooking',
+            name: 'Cooking Dinner',
+            description: 'Prep, oven, cook and rest.',
+            icon: '🍳',
+            category: 'kitchen',
+            builtIn: true,
+            createdAt: now,
+            updatedAt: now,
+            tags: ['kitchen', 'cooking'],
+            steps: [
+                {
+                    id: 'routine-cooking-prep', name: 'Preparation', category: 'kitchen', type: ROUTINE_STEP_TYPE_MANUAL,
+                    durationSeconds: 0, description: 'Chop and prep ingredients.',
+                    preparationInstructions: 'Gather and prep all ingredients before cooking.',
+                    skippable: false, transitionBehaviour: 'confirm'
+                },
+                {
+                    id: 'routine-cooking-preheat', name: 'Oven Preheat', category: 'kitchen', type: ROUTINE_STEP_TYPE_COUNTDOWN,
+                    durationSeconds: 10 * 60, description: 'Preheat the oven.',
+                    skippable: false, transitionBehaviour: 'auto'
+                },
+                {
+                    id: 'routine-cooking-cook', name: 'Cooking', category: 'kitchen', type: ROUTINE_STEP_TYPE_COOKING,
+                    durationSeconds: 30 * 60, description: 'Cook the main dish.',
+                    preparationInstructions: 'Place dish in oven and set cook timer.',
+                    skippable: true, transitionBehaviour: 'auto'
+                },
+                {
+                    id: 'routine-cooking-rest', name: 'Resting', category: 'kitchen', type: ROUTINE_STEP_TYPE_COUNTDOWN,
+                    durationSeconds: 10 * 60, description: 'Let the food rest before serving.',
+                    skippable: true, transitionBehaviour: 'auto'
+                }
+            ]
+        }),
+        createRoutine({
+            id: 'routine-builtin-evening',
+            name: 'Evening Wind Down',
+            description: 'Grounding, reading and bedtime prep.',
+            icon: '🌙',
+            category: 'health',
+            builtIn: true,
+            createdAt: now,
+            updatedAt: now,
+            tags: ['evening', 'sleep'],
+            steps: [
+                {
+                    id: 'routine-evening-grounding', name: 'Grounding', category: 'health', type: ROUTINE_STEP_TYPE_GROUNDING,
+                    durationSeconds: 5 * 60, description: '5-4-3-2-1 sensory grounding.',
+                    skippable: true, transitionBehaviour: 'auto'
+                },
+                {
+                    id: 'routine-evening-reading', name: 'Reading', category: 'family', type: ROUTINE_STEP_TYPE_STOPWATCH,
+                    durationSeconds: 0, description: 'Read before bed.',
+                    skippable: true, transitionBehaviour: 'confirm'
+                },
+                {
+                    id: 'routine-evening-bedtime', name: 'Bedtime Prep', category: 'family', type: ROUTINE_STEP_TYPE_MANUAL,
+                    durationSeconds: 0, description: 'Prepare for sleep.',
+                    preparationInstructions: 'Dim lights and get ready for bed.',
+                    skippable: false, transitionBehaviour: 'confirm'
+                }
+            ]
+        })
+    ];
+}
+
+// ==================== Routine Execution Engine ====================
+
+function getActiveRoutineTimer() {
+    if (!activeRoutine || !routineStepTimer) return null;
+    if (routineStepTimer.routineExecutionId !== activeRoutine.executionId) return null;
+    return routineStepTimer;
+}
+
+function getCurrentRoutineStep(execution = activeRoutine) {
+    if (!execution || !execution.routineSnapshot) return null;
+    return execution.routineSnapshot.steps?.[execution.currentStepIndex] || null;
+}
+
+function getRoutineStepElapsedSeconds(execution = activeRoutine, now = Date.now()) {
+    if (!execution) return 0;
+    const pausedMs = Number(execution.stepPausedDuration) || 0;
+    const referenceNow = execution.isPaused && execution.stepPausedAt
+        ? Math.min(now, Number(execution.stepPausedAt))
+        : now;
+    const start = Number(execution.stepStartTime) || referenceNow;
+    const elapsedMs = Math.max(0, referenceNow - start - pausedMs);
+    return Math.floor(elapsedMs / 1000);
+}
+
+function getRoutineOverallElapsedSeconds(execution = activeRoutine, now = Date.now()) {
+    if (!execution) return 0;
+    const recorded = (execution.stepResults || []).reduce((sum, item) => sum + (Number(item.durationSeconds) || 0), 0);
+    if (execution.status === 'completed' || execution.awaitingTransition || execution.status === 'awaiting-transition') {
+        return recorded;
+    }
+    const current = getCurrentRoutineStep(execution);
+    if (!current) return recorded;
+    return recorded + getRoutineStepElapsedSeconds(execution, now);
+}
+
+function syncRoutineStepCollections(execution = activeRoutine) {
+    if (!execution) return;
+    const results = Array.isArray(execution.stepResults) ? execution.stepResults : [];
+    execution.stepResults = results;
+    execution.completedSteps = results.filter(item => item.status === 'completed').map(item => item.stepId);
+    execution.skippedSteps = results.filter(item => item.status === 'skipped').map(item => item.stepId);
+    execution.stepDurations = results.map(item => ({ stepId: item.stepId, durationSeconds: item.durationSeconds }));
+}
+
+function buildRoutineStepTimerState(step, elapsedSeconds = 0) {
+    const category = step.category || getStepCategoryForType(step.type);
+    const mode = getStepModeForType(step.type);
+    const state = createDefaultTimerState(category, mode);
+    const variable = isVariableDurationStep(step);
+    const planned = variable ? 0 : Math.max(1, parseInt(step.durationSeconds, 10) || 1);
+    const elapsed = Math.max(0, Math.floor(elapsedSeconds));
+
+    state.lastMode = mode;
+    state.currentSessionDuration = planned;
+    if (step.type === ROUTINE_STEP_TYPE_STOPWATCH) {
+        state.timeLeft = elapsed;
+    } else if (step.type === ROUTINE_STEP_TYPE_MANUAL) {
+        state.timeLeft = 0;
+    } else {
+        state.timeLeft = Math.max(0, planned - elapsed);
+    }
+    state.sessionStartedAt = elapsed > 0 ? Date.now() - (elapsed * 1000) : null;
+    state.elapsedFlowtime = 0;
+    state.sessionInterruptions = 0;
+    state.sessionPausedTime = 0;
+    state.pauseStartTime = null;
+    state.deadlineTarget = null;
+    state.isOvertime = false;
+    state.isIntervalRest = false;
+    state.currentCycle = 1;
+    state.breathPhaseIndex = 0;
+    state.breathTimeInPhase = 0;
+    state.groundingStepIndex = 0;
+    state.taskTitle = step.name || '';
+
+    if (mode === 'countdown') {
+        state.countdownPresetMins = Math.max(1, Math.ceil(planned / 60));
+    } else if (mode === 'cooking') {
+        state.cookingName = step.name || 'Routine Step';
+        state.cookingDurationMins = Math.max(1, Math.ceil(planned / 60));
+    } else if (mode === 'turns') {
+        state.turnDuration = Math.max(1, Math.ceil(planned / 60));
+    } else if (mode === 'interval') {
+        state.intervalWorkTime = planned;
+        state.intervalRestTime = 0;
+        state.totalIntervalCycles = 1;
+        state.currentCycle = 1;
+        state.isIntervalRest = false;
+    } else if (mode === 'breath') {
+        state.breathSession = step.config?.breathSession || 'micro';
+    }
+    return state;
+}
+
+function createRoutineStepTimer(step, elapsedSeconds = 0) {
+    if (!activeRoutine) return null;
+    if (routineStepTimer && routineStepTimer.run) routineStepTimer.run = null;
+    const category = step.category || getStepCategoryForType(step.type);
+    const timer = {
+        id: `routine-step-${activeRoutine.executionId}`,
+        name: step.name || 'Routine Step',
+        category,
+        state: buildRoutineStepTimerState(step, elapsedSeconds),
+        run: null,
+        isRoutineTimer: true,
+        routineId: activeRoutine.routineId,
+        routineExecutionId: activeRoutine.executionId,
+        routineStepId: step.id,
+        routineStepType: step.type
+    };
+    routineStepTimer = timer;
+    activeRoutine.timerId = timer.id;
+    return timer;
+}
+
+function startRoutineStepTimer(step, elapsedSeconds = 0) {
+    if (!activeRoutine) return null;
+    const timer = createRoutineStepTimer(step, elapsedSeconds);
+    if (!timer) return null;
+    if (step.type !== ROUTINE_STEP_TYPE_MANUAL) {
+        startTimerRun(timer, {
+            silent: true,
+            routineId: activeRoutine.routineId,
+            executionId: activeRoutine.executionId
+        });
+    }
+    return timer;
+}
+
+function beginRoutineStep(stepIndex, options = {}) {
+    if (!activeRoutine) return false;
+    const routine = activeRoutine.routineSnapshot;
+    const step = routine.steps?.[stepIndex];
+    if (!step) return false;
+    const now = Date.now();
+    const startTime = Number(options.startTime) || now;
+
+    activeRoutine.currentStepIndex = stepIndex;
+    activeRoutine.stepStartTime = startTime;
+    activeRoutine.stepPausedAt = null;
+    activeRoutine.stepPausedDuration = Number(options.pausedDuration) || 0;
+    activeRoutine.isPaused = false;
+    activeRoutine.isRunning = true;
+    activeRoutine.status = 'running';
+    activeRoutine.awaitingTransition = false;
+    activeRoutine.stepResults = (activeRoutine.stepResults || []).slice(0, stepIndex);
+    syncRoutineStepCollections(activeRoutine);
+
+    if (routineStepTimer) {
+        routineStepTimer.run = null;
+        routineStepTimer = null;
+    }
+    startRoutineStepTimer(step, Number(options.elapsedSeconds) || 0);
+
+    saveRoutineExecutionState();
+    updateRoutineExecutionUI();
+    updateActiveTimerBanner();
+    updateActiveTimersBadge();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
+    startTickerLoop();
+    if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+
+    if (options.silent !== true && step.sound !== false && routineSettings.playStepSound) {
+        playFeedback('start');
+    }
+    return true;
+}
+
+function startRoutineStep(stepIndex, options = {}) {
+    return beginRoutineStep(stepIndex, options);
+}
+
+function startRoutine(routineOrId) {
+    const source = typeof routineOrId === 'string'
+        ? getRoutineById(routineOrId)
+        : routineOrId;
+    if (!source) return { ok: false, errors: ['Routine not found.'] };
+    const errors = validateRoutine(source);
+    if (errors.length > 0) return { ok: false, errors };
+
+    if (activeRoutine && activeRoutine.status !== 'completed') {
+        stopRoutine({ skipConfirm: true, fromStart: true });
+    } else if (activeRoutine) {
+        clearCompletedRoutineState();
+    }
+
+    const snapshot = createRoutine(JSON.parse(JSON.stringify(source)));
+    const now = Date.now();
+    activeRoutine = {
+        executionId: `exec-${generateId()}`,
+        routineId: source.id || snapshot.id,
+        routineSnapshot: snapshot,
+        currentStepIndex: 0,
+        stepStartTime: now,
+        stepPausedAt: null,
+        stepPausedDuration: 0,
+        isPaused: false,
+        isRunning: true,
+        status: 'running',
+        awaitingTransition: false,
+        startedAt: now,
+        completedAt: null,
+        timerId: null,
+        stepResults: [],
+        completedSteps: [],
+        skippedSteps: [],
+        stepDurations: [],
+        executionRecorded: false
+    };
+    syncRoutineStepCollections(activeRoutine);
+    startRoutineStep(0);
+    return { ok: true, errors: [], routine: snapshot };
+}
+
+function pauseRoutine() {
+    if (!activeRoutine || activeRoutine.status !== 'running' || activeRoutine.isPaused || activeRoutine.awaitingTransition) {
+        return false;
+    }
+    const now = Date.now();
+    const timer = getActiveRoutineTimer();
+    if (timer && timer.run) {
+        syncTimerClock(timer, now);
+        pauseTimerRun(timer, { silent: true });
+    }
+    activeRoutine.isPaused = true;
+    activeRoutine.isRunning = false;
+    activeRoutine.status = 'paused';
+    activeRoutine.stepPausedAt = now;
+    saveRoutineExecutionState();
+    updateRoutineExecutionUI();
+    updateActiveTimerBanner();
+    updateActiveTimersBadge();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
+    if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+    return true;
+}
+
+function resumeRoutine() {
+    if (!activeRoutine || activeRoutine.status !== 'paused' || !activeRoutine.isPaused) return false;
+    const step = getCurrentRoutineStep();
+    if (!step) return false;
+    const now = Date.now();
+    if (activeRoutine.stepPausedAt) {
+        activeRoutine.stepPausedDuration = (Number(activeRoutine.stepPausedDuration) || 0) + Math.max(0, now - activeRoutine.stepPausedAt);
+        activeRoutine.stepPausedAt = null;
+    }
+    activeRoutine.isPaused = false;
+    activeRoutine.isRunning = true;
+    activeRoutine.status = 'running';
+    activeRoutine.awaitingTransition = false;
+
+    const variable = isVariableDurationStep(step);
+    const elapsed = getRoutineStepElapsedSeconds(activeRoutine, now);
+    if (!routineStepTimer) {
+        if (variable && step.type === ROUTINE_STEP_TYPE_STOPWATCH) {
+            startRoutineStepTimer(step, elapsed);
+        } else if (step.type !== ROUTINE_STEP_TYPE_MANUAL) {
+            startRoutineStepTimer(step, elapsed);
+        } else {
+            createRoutineStepTimer(step, 0);
+        }
+    } else if (step.type !== ROUTINE_STEP_TYPE_MANUAL) {
+        // Paused timers keep their remaining (or elapsed) seconds in state.timeLeft.
+        startTimerRun(routineStepTimer, {
+            silent: true,
+            routineId: activeRoutine.routineId,
+            executionId: activeRoutine.executionId
+        });
+    }
+
+    saveRoutineExecutionState();
+    updateRoutineExecutionUI();
+    updateActiveTimerBanner();
+    updateActiveTimersBadge();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
+    startTickerLoop();
+    if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+    return true;
+}
+
+function clearCompletedRoutineState() {
+    if (routineStepTimer) {
+        routineStepTimer.run = null;
+        routineStepTimer = null;
+    }
+    activeRoutine = null;
+    saveRoutineExecutionState();
+    updateRoutineExecutionUI();
+    updateActiveTimerBanner();
+    updateActiveTimersBadge();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
+    if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+}
+
+function stopRoutine(options = {}) {
+    if (!activeRoutine) return false;
+    if (activeRoutine.status === 'completed') {
+        clearCompletedRoutineState();
+        return true;
+    }
+    if (!options.skipConfirm && !options.fromStart && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        if (!window.confirm('Stop this routine? Any in-progress step will be cancelled.')) {
+            return false;
+        }
+    }
+    const execution = activeRoutine;
+    execution.completedAt = Date.now();
+    if (routineStepTimer) {
+        if (routineStepTimer.run) syncTimerClock(routineStepTimer, execution.completedAt);
+        routineStepTimer.run = null;
+    }
+    recordRoutineExecution(execution, 'interrupted');
+    activeRoutine = null;
+    routineStepTimer = null;
+    saveRoutineExecutionState();
+    updateRoutineExecutionUI();
+    updateActiveTimerBanner();
+    updateActiveTimersBadge();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
+    if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+    return true;
+}
+
+function shouldWaitForConfirmationAfterStep(step) {
+    return step?.transitionBehaviour === 'confirm' || routineSettings.autoAdvance === false;
+}
+
+function advanceRoutineAfterStep() {
+    if (!activeRoutine) return false;
+    const routine = activeRoutine.routineSnapshot;
+    const nextIndex = activeRoutine.currentStepIndex + 1;
+    activeRoutine.awaitingTransition = false;
+    if (nextIndex >= routine.steps.length) {
+        completeRoutine();
+        return true;
+    }
+    return beginRoutineStep(nextIndex);
+}
+
+function completeCurrentRoutineStep(options = {}) {
+    if (!activeRoutine || activeRoutine.status === 'completed' || activeRoutine.awaitingTransition) return false;
+    const step = getCurrentRoutineStep();
+    if (!step) return false;
+
+    const now = Date.now();
+    const elapsed = getRoutineStepElapsedSeconds(activeRoutine, now);
+    const variable = isVariableDurationStep(step);
+    const planned = variable ? 0 : Math.max(1, parseInt(step.durationSeconds, 10) || 1);
+    const durationSeconds = variable ? Math.max(0, elapsed) : planned;
+
+    if (routineStepTimer) {
+        if (routineStepTimer.run) syncTimerClock(routineStepTimer, now);
+        routineStepTimer.run = null;
+    }
+
+    activeRoutine.stepResults.push({
+        stepIndex: activeRoutine.currentStepIndex,
+        stepId: step.id,
+        name: step.name,
+        type: step.type,
+        category: step.category || activeRoutine.routineSnapshot.category || 'focus',
+        plannedDurationSeconds: planned,
+        durationSeconds,
+        status: 'completed',
+        completedAt: now
+    });
+    syncRoutineStepCollections(activeRoutine);
+
+    if (options.silent !== true) {
+        if (step.sound !== false && routineSettings.playStepSound) playFeedback('completion');
+        if (step.notification !== false && routineSettings.showStepNotification) {
+            showNotification(`Step complete: ${step.name}`);
+        }
+    }
+
+    const nextIndex = activeRoutine.currentStepIndex + 1;
+    if (nextIndex >= activeRoutine.routineSnapshot.steps.length) {
+        activeRoutine.isRunning = false;
+        completeRoutine();
+        return true;
+    }
+
+    if (shouldWaitForConfirmationAfterStep(step)) {
+        activeRoutine.awaitingTransition = true;
+        activeRoutine.isRunning = false;
+        activeRoutine.isPaused = false;
+        activeRoutine.status = 'awaiting-transition';
+        activeRoutine.stepPausedAt = null;
+        saveRoutineExecutionState();
+        updateRoutineExecutionUI();
+        updateActiveTimerBanner();
+        updateActiveTimersBadge();
+        if (currentView === 'timers') renderActiveTimersDashboard(true);
+        if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+        return true;
+    }
+
+    advanceRoutineAfterStep();
+    return true;
+}
+
+function continueRoutine() {
+    if (!activeRoutine) return false;
+    if (activeRoutine.awaitingTransition) {
+        return advanceRoutineAfterStep();
+    }
+    const step = getCurrentRoutineStep();
+    if (step && isVariableDurationStep(step)) {
+        return completeCurrentRoutineStep();
+    }
+    return false;
+}
+
+function skipCurrentRoutineStep() {
+    if (!activeRoutine || activeRoutine.status === 'completed' || activeRoutine.awaitingTransition) return false;
+    if (!routineSettings.allowSkip) return false;
+    const step = getCurrentRoutineStep();
+    if (!step || !step.skippable) return false;
+
+    const now = Date.now();
+    const elapsed = getRoutineStepElapsedSeconds(activeRoutine, now);
+    const variable = isVariableDurationStep(step);
+    const planned = variable ? 0 : Math.max(1, parseInt(step.durationSeconds, 10) || 1);
+    if (routineStepTimer) {
+        if (routineStepTimer.run) syncTimerClock(routineStepTimer, now);
+        routineStepTimer.run = null;
+    }
+    activeRoutine.stepResults.push({
+        stepIndex: activeRoutine.currentStepIndex,
+        stepId: step.id,
+        name: step.name,
+        type: step.type,
+        category: step.category || activeRoutine.routineSnapshot.category || 'focus',
+        plannedDurationSeconds: planned,
+        durationSeconds: variable ? Math.max(0, elapsed) : Math.min(planned, Math.max(0, elapsed)),
+        status: 'skipped',
+        completedAt: now
+    });
+    syncRoutineStepCollections(activeRoutine);
+    activeRoutine.isPaused = false;
+    activeRoutine.isRunning = false;
+    activeRoutine.stepPausedAt = null;
+
+    const nextIndex = activeRoutine.currentStepIndex + 1;
+    activeRoutine.awaitingTransition = false;
+    if (nextIndex >= activeRoutine.routineSnapshot.steps.length) {
+        completeRoutine();
+        return true;
+    }
+    return beginRoutineStep(nextIndex);
+}
+
+function restartCurrentRoutineStep() {
+    if (!activeRoutine || activeRoutine.status === 'completed') return false;
+    if (!routineSettings.allowRestart) return false;
+    return beginRoutineStep(activeRoutine.currentStepIndex, { silent: true });
+}
+
+function previousRoutineStep() {
+    if (!activeRoutine || activeRoutine.status === 'completed') return false;
+    if (activeRoutine.currentStepIndex <= 0) return false;
+    const targetIndex = activeRoutine.currentStepIndex - 1;
+    return beginRoutineStep(targetIndex, { silent: true });
+}
+
+function completeRoutine() {
+    if (!activeRoutine || activeRoutine.status === 'completed') return false;
+    const execution = activeRoutine;
+    execution.completedAt = execution.completedAt || Date.now();
+    execution.isRunning = false;
+    execution.isPaused = false;
+    execution.awaitingTransition = false;
+    execution.status = 'completed';
+    execution.stepPausedAt = null;
+    if (routineStepTimer) {
+        routineStepTimer.run = null;
+        routineStepTimer = null;
+    }
+    recordRoutineExecution(execution, 'completed');
+    saveRoutineExecutionState();
+    updateRoutineExecutionUI();
+    updateActiveTimerBanner();
+    updateActiveTimersBadge();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
+    if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+    return true;
+}
+
+function recordRoutineExecution(execution, status) {
+    if (!execution) return null;
+    if (execution.executionRecorded) return null;
+    if (history.some(entry => entry && entry.type === 'routine' && entry.executionId === execution.executionId)) {
+        execution.executionRecorded = true;
+        return null;
+    }
+    const routine = execution.routineSnapshot;
+    if (!routine) return null;
+
+    const steps = (execution.stepResults || []).map((item, index) => ({
+        stepIndex: Number.isInteger(item.stepIndex) ? item.stepIndex : index,
+        stepId: item.stepId,
+        name: item.name,
+        type: item.type,
+        category: item.category,
+        plannedDurationSeconds: Math.max(0, Number(item.plannedDurationSeconds) || 0),
+        durationSeconds: Math.max(0, Number(item.durationSeconds) || 0),
+        status: item.status || 'completed',
+        completedAt: item.completedAt || execution.completedAt || Date.now()
+    }));
+
+    if (status !== 'completed' && !execution.awaitingTransition) {
+        const currentStep = getCurrentRoutineStep(execution);
+        const alreadyRecorded = steps.some(item => item.stepIndex === execution.currentStepIndex);
+        if (currentStep && !alreadyRecorded) {
+            const variable = isVariableDurationStep(currentStep);
+            steps.push({
+                stepIndex: execution.currentStepIndex,
+                stepId: currentStep.id,
+                name: currentStep.name,
+                type: currentStep.type,
+                category: currentStep.category || routine.category || 'focus',
+                plannedDurationSeconds: variable ? 0 : Math.max(1, parseInt(currentStep.durationSeconds, 10) || 1),
+                durationSeconds: Math.max(0, getRoutineStepElapsedSeconds(execution, execution.completedAt || Date.now())),
+                status: 'interrupted',
+                completedAt: execution.completedAt || Date.now()
+            });
+        }
+    }
+
+    const totalSeconds = steps.reduce((sum, item) => sum + (Number(item.durationSeconds) || 0), 0);
+    let entryId = Date.now();
+    while (history.some(item => Number(item.id) === entryId)) entryId += 1;
+    const completedAt = execution.completedAt || Date.now();
+
+    const entry = {
+        id: entryId,
+        task: `Routine: ${routine.name}`,
+        date: new Date(completedAt).toLocaleString(),
+        duration: Math.round(totalSeconds / 60),
+        durationSeconds: Math.max(0, totalSeconds),
+        interruptions: 0,
+        pausedTime: 0,
+        type: 'routine',
+        executionId: execution.executionId,
+        routineId: routine.id,
+        routineName: routine.name,
+        routineIcon: routine.icon || '⏱️',
+        routineCategory: routine.category || 'focus',
+        status,
+        startedAt: execution.startedAt,
+        completedAt,
+        steps
+    };
+
+    execution.executionRecorded = true;
+    history.unshift(entry);
+    localStorage.setItem('pomodoroHistory', JSON.stringify(history));
+    renderHistory();
+
+    recordTimerCompletion({
+        source: 'routine',
+        category: routine.category || 'focus',
+        mode: 'routine',
+        name: `Routine: ${routine.name}`,
+        durationSeconds: totalSeconds
+    });
+    return entry;
+}
+
+// ==================== Routine Execution UI ====================
+
+function updateRoutineExecutionUI() {
+    const panel = document.getElementById('routines-execution-panel');
+    if (!panel) return;
+    if (!activeRoutine || !activeRoutine.routineSnapshot) {
+        panel.classList.add('hidden');
+        const completeMessage = document.getElementById('exec-complete-message');
+        if (completeMessage) completeMessage.classList.add('hidden');
+        return;
+    }
+
+    const routine = activeRoutine.routineSnapshot;
+    const totalSteps = routine.steps.length;
+    const step = getCurrentRoutineStep();
+    const now = Date.now();
+    const completed = activeRoutine.status === 'completed';
+    const awaiting = Boolean(activeRoutine.awaitingTransition) || activeRoutine.status === 'awaiting-transition';
+    const paused = Boolean(activeRoutine.isPaused) || activeRoutine.status === 'paused';
+    const variable = isVariableDurationStep(step);
+
+    const stepElapsed = awaiting || completed ? 0 : getRoutineStepElapsedSeconds(activeRoutine, now);
+    const planned = variable ? 0 : Math.max(1, parseInt(step?.durationSeconds, 10) || 1);
+    const stepRemaining = completed ? 0 : awaiting ? 0 : (variable ? stepElapsed : Math.max(0, planned - stepElapsed));
+    let stepFraction = 0;
+    if (completed) {
+        stepFraction = 1;
+    } else if (awaiting) {
+        stepFraction = 1;
+    } else if (!variable && planned > 0) {
+        stepFraction = Math.min(1, Math.max(0, (planned - stepRemaining) / planned));
+    }
+    const overallElapsed = getRoutineOverallElapsedSeconds(activeRoutine, now);
+
+    let finishedSteps = (activeRoutine.stepResults || []).length;
+    if (completed) finishedSteps = totalSteps;
+    const currentFraction = (completed || awaiting) ? 0 : stepFraction;
+    const overallFraction = totalSteps > 0
+        ? Math.min(1, Math.max(0, (finishedSteps + currentFraction) / totalSteps))
+        : 0;
+
+    const setText = (id, text) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+    };
+    const setWidth = (id, pct) => {
+        const el = document.getElementById(id);
+        if (el) el.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    };
+
+    setText('exec-routine-name', routine.name);
+    setText('exec-routine-desc', routine.description || '');
+    setText('exec-step-number', `${Math.min(activeRoutine.currentStepIndex + 1, totalSteps)} / ${totalSteps}`);
+    setText('exec-progress-pct', `${Math.round(overallFraction * 100)}%`);
+    setWidth('exec-progress-fill', overallFraction * 100);
+    const overallBar = panel.querySelector('.routines-exec-progress .routines-exec-bar');
+    if (overallBar) overallBar.setAttribute('aria-valuenow', String(Math.round(overallFraction * 100)));
+    setText('exec-step-progress-pct', `${Math.round(stepFraction * 100)}%`);
+    setWidth('exec-step-progress-fill', stepFraction * 100);
+    const stepBar = panel.querySelector('.routines-exec-step-progress .routines-exec-bar');
+    if (stepBar) stepBar.setAttribute('aria-valuenow', String(Math.round(stepFraction * 100)));
+
+    const categoryLabel = CATEGORY_META[step?.category]?.label || step?.category || '';
+    const typeLabel = getStepTypeLabel(step?.type || '');
+    setText('exec-current-step-category', `${categoryLabel} · ${typeLabel}`);
+    setText('exec-current-step-name', step?.name || '');
+    setText('exec-current-step-description', step?.description || '');
+    const instructionText = awaiting
+        ? (step?.completionInstructions || step?.preparationInstructions || '')
+        : (step?.preparationInstructions || '');
+    const instructionsEl = document.getElementById('exec-current-step-instructions');
+    if (instructionsEl) {
+        instructionsEl.textContent = instructionText;
+        instructionsEl.classList.toggle('hidden', !instructionText);
+    }
+
+    const timerEl = document.getElementById('exec-step-timer-display');
+    if (timerEl) {
+        let displaySeconds = stepRemaining;
+        if (awaiting) {
+            if (variable) {
+                const result = (activeRoutine.stepResults || []).find(item => item.stepIndex === activeRoutine.currentStepIndex);
+                displaySeconds = result ? Math.max(0, Number(result.durationSeconds) || 0) : 0;
+            } else {
+                displaySeconds = 0;
+            }
+        } else if (completed) {
+            displaySeconds = variable ? overallElapsed : 0;
+        }
+        timerEl.textContent = formatTime(displaySeconds);
+        timerEl.classList.toggle('awaiting', awaiting);
+        timerEl.classList.toggle('paused', paused);
+    }
+    setText('exec-timer-mode-label', completed ? 'Routine complete' : awaiting ? 'Step complete' : variable ? 'Elapsed (open-ended)' : 'Remaining');
+
+    const statusBadge = document.getElementById('exec-status-badge');
+    if (statusBadge) {
+        let statusLabel = 'Running';
+        let statusClass = 'running';
+        if (completed) {
+            statusLabel = 'Completed';
+            statusClass = 'completed';
+        } else if (awaiting) {
+            statusLabel = 'Step complete';
+            statusClass = 'awaiting';
+        } else if (paused) {
+            statusLabel = 'Paused';
+            statusClass = 'paused';
+        }
+        statusBadge.textContent = statusLabel;
+        statusBadge.className = `routines-exec-status ${statusClass}`;
+    }
+
+    const transitionNotice = document.getElementById('exec-transition-notice');
+    if (transitionNotice) {
+        const nextStepForNotice = routine.steps[activeRoutine.currentStepIndex + 1];
+        const showNotice = awaiting && !completed && Boolean(nextStepForNotice);
+        transitionNotice.classList.toggle('hidden', !showNotice);
+        if (showNotice) {
+            transitionNotice.textContent = `Step complete. Continue when you are ready for "${nextStepForNotice.name}".`;
+        }
+    }
+
+    const nextStep = routine.steps[activeRoutine.currentStepIndex + 1];
+    const nextWrap = document.getElementById('exec-next-step');
+    if (nextWrap) {
+        if (nextStep && !completed) {
+            nextWrap.classList.remove('hidden');
+            setText('exec-next-step-name', nextStep.name);
+            const nextDuration = isVariableDurationStep(nextStep)
+                ? 'open-ended'
+                : formatDurationSeconds(nextStep.durationSeconds);
+            setText('exec-next-step-meta', `${getStepTypeLabel(nextStep.type)} · ${nextDuration}`);
+        } else {
+            nextWrap.classList.add('hidden');
+        }
+    }
+
+    let remainingEstimate = 0;
+    let openEndedCount = 0;
+    if (!completed && !awaiting) {
+        if (step) {
+            if (variable) openEndedCount += 1;
+            else remainingEstimate += stepRemaining;
+        }
+        for (let index = activeRoutine.currentStepIndex + 1; index < totalSteps; index += 1) {
+            const futureStep = routine.steps[index];
+            if (isVariableDurationStep(futureStep)) openEndedCount += 1;
+            else remainingEstimate += Math.max(0, parseInt(futureStep.durationSeconds, 10) || 0);
+        }
+    } else if (!completed && awaiting) {
+        for (let index = activeRoutine.currentStepIndex + 1; index < totalSteps; index += 1) {
+            const futureStep = routine.steps[index];
+            if (isVariableDurationStep(futureStep)) openEndedCount += 1;
+            else remainingEstimate += Math.max(0, parseInt(futureStep.durationSeconds, 10) || 0);
+        }
+    }
+    const estimateEl = document.getElementById('exec-estimated-remaining');
+    if (estimateEl) {
+        if (completed) {
+            estimateEl.textContent = 'Estimated remaining: 00:00';
+        } else if (remainingEstimate > 0 && openEndedCount > 0) {
+            estimateEl.textContent = `Estimated remaining: ~${formatDurationSeconds(remainingEstimate)} plus ${openEndedCount} open-ended step${openEndedCount === 1 ? '' : 's'}`;
+        } else if (remainingEstimate > 0) {
+            estimateEl.textContent = `Estimated remaining: ~${formatDurationSeconds(remainingEstimate)}`;
+        } else if (openEndedCount > 0) {
+            estimateEl.textContent = `Estimated remaining: ${openEndedCount} open-ended step${openEndedCount === 1 ? '' : 's'}`;
+        } else {
+            estimateEl.textContent = 'Estimated remaining: 00:00';
+        }
+    }
+    setText('exec-overall-elapsed', `Elapsed: ${formatDurationSeconds(overallElapsed)}`);
+
+    const actionsEl = document.getElementById('exec-actions');
+    const completeMessage = document.getElementById('exec-complete-message');
+    if (actionsEl) actionsEl.classList.toggle('hidden', completed);
+    if (completeMessage) completeMessage.classList.toggle('hidden', !completed);
+
+    if (completed) {
+        const totalSeconds = overallElapsed;
+        const completedCount = (activeRoutine.stepResults || []).filter(item => item.status === 'completed').length;
+        const skippedCount = (activeRoutine.stepResults || []).filter(item => item.status === 'skipped').length;
+        setText('exec-complete-detail', `You finished "${routine.name}" in ${formatDurationSeconds(totalSeconds)}.`);
+        const statsEl = document.getElementById('exec-complete-stats');
+        if (statsEl) {
+            statsEl.innerHTML = `
+                <span class="routine-complete-stat"><strong>${completedCount}</strong> completed</span>
+                <span class="routine-complete-stat"><strong>${skippedCount}</strong> skipped</span>
+                <span class="routine-complete-stat"><strong>${formatDurationSeconds(totalSeconds)}</strong> total</span>
+            `;
+        }
+    }
+
+    const toggleBtn = document.getElementById('exec-toggle-btn');
+    if (toggleBtn) {
+        const hideToggle = completed || awaiting;
+        toggleBtn.classList.toggle('hidden', hideToggle);
+        toggleBtn.textContent = paused ? 'Resume' : 'Pause';
+        toggleBtn.disabled = hideToggle;
+    }
+    const completeBtn = document.getElementById('exec-complete-btn');
+    if (completeBtn) {
+        let label = '';
+        if (awaiting) label = 'Continue';
+        else if (!completed && step?.type === ROUTINE_STEP_TYPE_STOPWATCH) label = 'Finish Step';
+        else if (!completed && step?.type === ROUTINE_STEP_TYPE_MANUAL) label = 'Complete Step';
+        completeBtn.classList.toggle('hidden', !label);
+        completeBtn.textContent = label;
+        completeBtn.disabled = !label;
+    }
+    const skipBtn = document.getElementById('exec-skip-btn');
+    if (skipBtn) {
+        const canSkip = !completed && !awaiting && Boolean(step?.skippable) && routineSettings.allowSkip;
+        skipBtn.disabled = !canSkip;
+        skipBtn.classList.toggle('hidden', completed);
+        skipBtn.title = !routineSettings.allowSkip
+            ? 'Skipping is disabled in routine settings'
+            : (step && !step.skippable ? 'This step is not skippable' : 'Skip this step');
+    }
+    const restartBtn = document.getElementById('exec-restart-btn');
+    if (restartBtn) {
+        restartBtn.disabled = completed || !routineSettings.allowRestart;
+        restartBtn.classList.toggle('hidden', completed);
+    }
+    const prevBtn = document.getElementById('exec-prev-btn');
+    if (prevBtn) {
+        prevBtn.disabled = completed || activeRoutine.currentStepIndex <= 0;
+        prevBtn.classList.toggle('hidden', completed);
+    }
+    const stopBtn = document.getElementById('exec-stop-btn');
+    if (stopBtn) stopBtn.classList.toggle('hidden', completed);
+}
+
+function showRoutineCompletionScreen() {
+    updateRoutineExecutionUI();
+}
+
+function hideRoutineCompletionScreen() {
+    updateRoutineExecutionUI();
+}
+
+// ==================== Persistence: Routine Execution State ====================
+
+function saveRoutineExecutionState() {
+    try {
+        if (!activeRoutine || activeRoutine.status === 'completed') {
+            localStorage.removeItem(STORAGE_KEY_ACTIVE_ROUTINE);
+            return;
+        }
+        localStorage.setItem(STORAGE_KEY_ACTIVE_ROUTINE, JSON.stringify(activeRoutine));
+    } catch (error) {
+        console.log('Routine execution storage save error', error);
+    }
+}
+
+function restoreRoutineExecutionState() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_ACTIVE_ROUTINE);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.routineSnapshot || !Array.isArray(parsed.routineSnapshot.steps) || parsed.routineSnapshot.steps.length === 0) {
+            localStorage.removeItem(STORAGE_KEY_ACTIVE_ROUTINE);
+            activeRoutine = null;
+            routineStepTimer = null;
+            return;
+        }
+        if (parsed.status === 'completed') {
+            localStorage.removeItem(STORAGE_KEY_ACTIVE_ROUTINE);
+            activeRoutine = null;
+            routineStepTimer = null;
+            return;
+        }
+
+        // The snapshot is authoritative, even if the library routine was edited or deleted.
+        const snapshot = createRoutine(parsed.routineSnapshot);
+        parsed.routineSnapshot = snapshot;
+        parsed.executionId = parsed.executionId || `exec-${generateId()}`;
+        parsed.routineId = parsed.routineId || snapshot.id;
+        parsed.currentStepIndex = Math.max(0, Math.min(snapshot.steps.length - 1, parseInt(parsed.currentStepIndex, 10) || 0));
+        parsed.stepStartTime = Number(parsed.stepStartTime) || Date.now();
+        parsed.stepPausedAt = parsed.stepPausedAt ? Number(parsed.stepPausedAt) : null;
+        parsed.stepPausedDuration = Number(parsed.stepPausedDuration) || 0;
+        parsed.stepResults = Array.isArray(parsed.stepResults) ? parsed.stepResults : [];
+        parsed.completedSteps = Array.isArray(parsed.completedSteps) ? parsed.completedSteps : [];
+        parsed.skippedSteps = Array.isArray(parsed.skippedSteps) ? parsed.skippedSteps : [];
+        parsed.stepDurations = Array.isArray(parsed.stepDurations) ? parsed.stepDurations : [];
+        parsed.executionRecorded = Boolean(parsed.executionRecorded);
+        parsed.startedAt = Number(parsed.startedAt) || parsed.stepStartTime;
+        parsed.completedAt = parsed.completedAt ? Number(parsed.completedAt) : null;
+        syncRoutineStepCollections(parsed);
+        activeRoutine = parsed;
+        routineStepTimer = null;
+
+        const now = Date.now();
+        const awaiting = Boolean(parsed.awaitingTransition) || parsed.status === 'awaiting-transition';
+        const paused = Boolean(parsed.isPaused) || parsed.status === 'paused';
+
+        if (awaiting) {
+            const step = snapshot.steps[parsed.currentStepIndex];
+            const existing = parsed.stepResults.find(item => item.stepIndex === parsed.currentStepIndex)
+                || parsed.stepResults.find(item => item.stepId === step.id);
+            if (!existing) {
+                const variable = isVariableDurationStep(step);
+                const planned = variable ? 0 : Math.max(1, parseInt(step.durationSeconds, 10) || 1);
+                parsed.stepResults.push({
+                    stepIndex: parsed.currentStepIndex,
+                    stepId: step.id,
+                    name: step.name,
+                    type: step.type,
+                    category: step.category || snapshot.category || 'focus',
+                    plannedDurationSeconds: planned,
+                    durationSeconds: variable ? 0 : planned,
+                    status: 'completed',
+                    completedAt: parsed.stepStartTime + (Number(parsed.stepPausedDuration) || 0) + (planned * 1000)
+                });
+                syncRoutineStepCollections(parsed);
+            }
+            parsed.awaitingTransition = true;
+            parsed.isRunning = false;
+            parsed.isPaused = false;
+            parsed.status = 'awaiting-transition';
+            parsed.stepPausedAt = null;
+            createRoutineStepTimer(step, isVariableDurationStep(step) ? (existing?.durationSeconds || 0) : (parseInt(step.durationSeconds, 10) || 0));
+            if (routineStepTimer) routineStepTimer.run = null;
+            saveRoutineExecutionState();
+            updateRoutineExecutionUI();
+            updateActiveTimerBanner();
+            updateActiveTimersBadge();
+            if (currentView === 'timers') renderActiveTimersDashboard(true);
+            if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+            return;
+        }
+
+        if (paused) {
+            const step = snapshot.steps[parsed.currentStepIndex];
+            const variable = isVariableDurationStep(step);
+            const planned = variable ? 0 : Math.max(1, parseInt(step.durationSeconds, 10) || 1);
+            if (!parsed.stepPausedAt) parsed.stepPausedAt = now;
+            parsed.isPaused = true;
+            parsed.isRunning = false;
+            parsed.status = 'paused';
+            const elapsed = getRoutineStepElapsedSeconds(parsed, now);
+            const safeElapsed = variable ? elapsed : Math.min(elapsed, Math.max(0, planned - 1));
+            createRoutineStepTimer(step, safeElapsed);
+            if (routineStepTimer) routineStepTimer.run = null;
+            saveRoutineExecutionState();
+            updateRoutineExecutionUI();
+            updateActiveTimerBanner();
+            updateActiveTimersBadge();
+            if (currentView === 'timers') renderActiveTimersDashboard(true);
+            if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+            return;
+        }
+
+        // Running execution: advance through any timed steps that expired while the
+        // page was closed, respecting auto-advance and confirm transitions.
+        let index = parsed.currentStepIndex;
+        let cursorTime = parsed.stepStartTime;
+        let finalState = 'running';
+        while (index < snapshot.steps.length) {
+            const step = snapshot.steps[index];
+            const variable = isVariableDurationStep(step);
+            const planned = variable ? 0 : Math.max(1, parseInt(step.durationSeconds, 10) || 1);
+            const stepStart = index === parsed.currentStepIndex ? parsed.stepStartTime : cursorTime;
+            const pausedDuration = index === parsed.currentStepIndex ? parsed.stepPausedDuration : 0;
+
+            if (variable) {
+                parsed.currentStepIndex = index;
+                parsed.stepStartTime = stepStart;
+                parsed.stepPausedDuration = pausedDuration;
+                parsed.stepPausedAt = null;
+                parsed.isPaused = false;
+                parsed.isRunning = true;
+                parsed.status = 'running';
+                parsed.awaitingTransition = false;
+                parsed.stepResults = parsed.stepResults.slice(0, index);
+                syncRoutineStepCollections(parsed);
+                const elapsed = Math.max(0, Math.floor((now - stepStart - pausedDuration) / 1000));
+                startRoutineStepTimer(step, elapsed);
+                finalState = 'running';
+                break;
+            }
+
+            const endTime = stepStart + pausedDuration + (planned * 1000);
+            if (endTime <= now) {
+                parsed.currentStepIndex = index;
+                const existingIndex = parsed.stepResults.findIndex(item => item.stepIndex === index);
+                const result = {
+                    stepIndex: index,
+                    stepId: step.id,
+                    name: step.name,
+                    type: step.type,
+                    category: step.category || snapshot.category || 'focus',
+                    plannedDurationSeconds: planned,
+                    durationSeconds: planned,
+                    status: 'completed',
+                    completedAt: endTime
+                };
+                if (existingIndex >= 0) parsed.stepResults[existingIndex] = result;
+                else parsed.stepResults.push(result);
+                syncRoutineStepCollections(parsed);
+                cursorTime = endTime;
+
+                if (shouldWaitForConfirmationAfterStep(step) && index + 1 < snapshot.steps.length) {
+                    parsed.awaitingTransition = true;
+                    parsed.isRunning = false;
+                    parsed.isPaused = false;
+                    parsed.status = 'awaiting-transition';
+                    parsed.stepPausedAt = null;
+                    createRoutineStepTimer(step, planned);
+                    if (routineStepTimer) routineStepTimer.run = null;
+                    finalState = 'awaiting';
+                    break;
+                }
+
+                index += 1;
+                if (index >= snapshot.steps.length) {
+                    parsed.currentStepIndex = snapshot.steps.length - 1;
+                    parsed.status = 'completed';
+                    parsed.isRunning = false;
+                    parsed.awaitingTransition = false;
+                    parsed.completedAt = endTime;
+                    finalState = 'completed';
+                    break;
+                }
+                continue;
+            }
+
+            parsed.currentStepIndex = index;
+            parsed.stepStartTime = stepStart;
+            parsed.stepPausedDuration = pausedDuration;
+            parsed.stepPausedAt = null;
+            parsed.isPaused = false;
+            parsed.isRunning = true;
+            parsed.status = 'running';
+            parsed.awaitingTransition = false;
+            parsed.stepResults = parsed.stepResults.slice(0, index);
+            syncRoutineStepCollections(parsed);
+            const elapsed = Math.max(0, Math.floor((now - stepStart - pausedDuration) / 1000));
+            startRoutineStepTimer(step, elapsed);
+            finalState = 'running';
+            break;
+        }
+
+        if (finalState === 'completed') {
+            activeRoutine = parsed;
+            completeRoutine();
+            return;
+        }
+
+        activeRoutine = parsed;
+        if (finalState === 'awaiting') {
+            saveRoutineExecutionState();
+            updateRoutineExecutionUI();
+            updateActiveTimerBanner();
+            updateActiveTimersBadge();
+            if (currentView === 'timers') renderActiveTimersDashboard(true);
+            if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+            return;
+        }
+
+        saveRoutineExecutionState();
+        updateRoutineExecutionUI();
+        updateActiveTimerBanner();
+        updateActiveTimersBadge();
+        if (currentView === 'timers') renderActiveTimersDashboard(true);
+        if (typeof updateRoutineNavIndicator === 'function') updateRoutineNavIndicator();
+        startTickerLoop();
+    } catch (error) {
+        console.log('Routine execution restore error', error);
+        activeRoutine = null;
+        routineStepTimer = null;
+    }
+}
+
+// Advance a routine-owned timer without independent-timer side effects.
+function advanceRoutineStepTimer(timer, now = Date.now()) {
+    if (!timer || !timer.run) return;
+    const mode = timer.run.mode;
+    const state = timer.state || {};
+
+    if (mode === 'stopwatch') {
+        syncTimerClock(timer, now);
+        return;
+    }
+
+    if (mode === 'breath') {
+        syncTimerClock(timer, now);
+        const session = BREATH_SESSIONS[state.breathSession || currentBreathSession];
+        if (session && session.phases.length > 0) {
+            let phaseIdx = state.breathPhaseIndex || 0;
+            let phase = session.phases[phaseIdx] || session.phases[0];
+            if (!timer.run.breathPhaseStartTime) {
+                timer.run.breathPhaseStartTime = now - ((state.breathTimeInPhase || 0) * 1000);
+            }
+            let timeInPhase = Math.max(0, Math.floor((now - timer.run.breathPhaseStartTime) / 1000));
+            if (timeInPhase >= phase.duration) {
+                phaseIdx = (phaseIdx + 1) % session.phases.length;
+                timeInPhase = 0;
+                timer.run.breathPhaseStartTime = now;
+                phase = session.phases[phaseIdx];
+            }
+            state.breathPhaseIndex = phaseIdx;
+            state.breathTimeInPhase = timeInPhase;
+        }
+        if ((state.timeLeft || 0) <= 0) completeBackgroundTimer(timer, now);
+        return;
+    }
+
+    syncTimerClock(timer, now);
+    if (mode === 'grounding') {
+        const sessionDur = state.currentSessionDuration || (5 * 60);
+        state.groundingStepIndex = Math.min(4, Math.max(0, Math.floor((sessionDur - (state.timeLeft || 0)) / 60)));
+    }
+    if ((state.timeLeft || 0) <= 0) {
+        completeBackgroundTimer(timer, now);
+    }
+}
+
+// Hook routine completion into background timer completion.
+function completeBackgroundTimer(timer, now = Date.now()) {
+    if (!timer || !timer.run) return;
+
+    // Routine-owned step timers delegate to the routine orchestrator instead of
+    // running independent-timer focus/auto-transition side effects.
+    if (timer.isRoutineTimer || timer.run.routineId) {
+        const executionId = timer.routineExecutionId || timer.run.routineExecutionId || null;
+        timer.run = null;
+        if (
+            activeRoutine &&
+            activeRoutine.status !== 'completed' &&
+            !activeRoutine.awaitingTransition &&
+            (!executionId || activeRoutine.executionId === executionId)
+        ) {
+            completeCurrentRoutineStep();
+        }
+        return;
+    }
+
+    const state = timer.state;
+    const mode = timer.run.mode;
+    const durationSeconds = Math.max(0, state.currentSessionDuration || 0);
+    const completionName = getTimerCompletionName(timer);
+
+    timer.run = null;
+    state.sessionStartedAt = null;
+    state.pauseStartTime = null;
+
+    recordTimerCompletion({
+        source: 'main',
+        category: timer.category,
+        mode,
+        name: completionName,
+        durationSeconds
+    });
+
+    if (mode === 'focus') {
+        addToHistory(
+            state.taskTitle || timer.name || 'Focus',
+            Math.round(durationSeconds / 60),
+            state.sessionInterruptions || 0,
+            state.sessionPausedTime || 0
+        );
+        focusCount++;
+        state.sessionInterruptions = 0;
+        state.sessionPausedTime = 0;
+        state.timeLeft = getTimerDefaultDuration(timer, 'focus');
+        state.currentSessionDuration = state.timeLeft;
+        persistSessionSettings();
+    } else if (mode === 'interval') {
+        state.currentCycle = 1;
+        state.isIntervalRest = false;
+        state.timeLeft = state.intervalWorkTime || intervalWorkTime;
+        state.currentSessionDuration = state.timeLeft;
+    } else {
+        state.timeLeft = getTimerDefaultDuration(timer, mode);
+        state.currentSessionDuration = state.timeLeft;
+        if (mode === 'breath') {
+            state.breathPhaseIndex = 0;
+            state.breathTimeInPhase = 0;
+        }
+        if (mode === 'turns') state.isOvertime = false;
+    }
+
+    playFeedback('completion');
+    showNotification(mode === 'focus' ? 'Focus complete! Take a break.' : 'Timer complete!');
+
+    if (mode === 'focus') {
+        autoTransitionBackgroundTimer(timer);
+    }
+
+    saveTimerSessionState();
+    updateCategoryTimerTabs();
+    updateCategoryRunningIndicators();
+    updateActiveTimerBanner();
+    if (currentView === 'timers') renderActiveTimersDashboard(true);
+}
+
+// Expose internal helpers used inline by HTML.
+window.addCategoryTimerInternal = addCategoryTimer;
+
 // DOM Elements
 const timeDisplay = document.getElementById('time-display');
 const startBtn = document.getElementById('start-btn');
@@ -605,6 +2366,51 @@ const inputs = {
     weeklyGoal: document.getElementById('weekly-goal-input'),
     theme: document.getElementById('theme-select')
 };
+
+// Routines Elements
+const routinesBtn = document.getElementById('routines-btn');
+const mobileRoutinesBtn = document.getElementById('mobile-routines-btn');
+const routinesNavDot = document.getElementById('routines-nav-dot');
+const mobileRoutinesActiveDot = document.getElementById('mobile-routines-active-dot');
+const routinesModal = document.getElementById('routines-modal');
+const closeRoutinesBtn = document.getElementById('close-routines-btn');
+const routinesToolbar = document.getElementById('routines-toolbar');
+const routinesNewBtn = document.getElementById('routines-new-btn');
+const routinesEmptyNewBtn = document.getElementById('routines-empty-new-btn');
+const routinesLibraryPanel = document.getElementById('routines-library-panel');
+const routinesEditorPanel = document.getElementById('routines-editor-panel');
+const routinesExecutionPanel = document.getElementById('routines-execution-panel');
+const routinesList = document.getElementById('routines-list');
+const routinesEmpty = document.getElementById('routines-empty');
+const routinesSearch = document.getElementById('routines-search');
+const routinesCategoryFilter = document.getElementById('routines-category-filter');
+const routinesFavoritesToggle = document.getElementById('routines-favorites-toggle');
+const routinesActiveBanner = document.getElementById('routines-active-banner');
+const routinesActiveBannerText = document.getElementById('routines-active-banner-text');
+const routinesOpenActiveBtn = document.getElementById('routines-open-active-btn');
+const routinesEditorBack = document.getElementById('routines-editor-back');
+const routinesExecBack = document.getElementById('routines-exec-back');
+const routineNameInput = document.getElementById('routine-name-input');
+const routineDescriptionInput = document.getElementById('routine-description-input');
+const routineIconInput = document.getElementById('routine-icon-input');
+const routineCategoryInput = document.getElementById('routine-category-input');
+const routineEditorErrors = document.getElementById('routine-editor-errors');
+const routineEditorSummary = document.getElementById('routine-editor-summary');
+const routineAddStepBtn = document.getElementById('routine-add-step-btn');
+const routineStepsList = document.getElementById('routine-steps-list');
+const routineFavoriteToggle = document.getElementById('routine-favorite-toggle');
+const routineDeleteBtn = document.getElementById('routine-delete-btn');
+const routineDuplicateBtn = document.getElementById('routine-duplicate-btn');
+const routineCancelBtn = document.getElementById('routine-cancel-btn');
+const routineSaveBtn = document.getElementById('routine-save-btn');
+const execPrevBtn = document.getElementById('exec-prev-btn');
+const execToggleBtn = document.getElementById('exec-toggle-btn');
+const execCompleteBtn = document.getElementById('exec-complete-btn');
+const execSkipBtn = document.getElementById('exec-skip-btn');
+const execRestartBtn = document.getElementById('exec-restart-btn');
+const execStopBtn = document.getElementById('exec-stop-btn');
+const execRepeatBtn = document.getElementById('exec-repeat-btn');
+const execLibraryBtn = document.getElementById('exec-library-btn');
 
 // Timer Display / Time Info / Audio settings controls
 const settingsTabs = document.querySelectorAll('.settings-tab-btn');
@@ -1127,6 +2933,7 @@ function recordTimerCompletion(entry) {
 
 function updateActiveTimersBadge() {
     const runningCount = getAllRunningTimers().length +
+        (isRoutineLive() ? 1 : 0) +
         multiTimers.filter(timer => timer.isRunning).length +
         grillTimers.filter(timer => timer.isRunning).length;
 
@@ -1187,6 +2994,73 @@ function formatTimerClock(timestamp, now = Date.now()) {
     return new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function buildRoutineActiveTimerEntry(now = Date.now()) {
+    if (!activeRoutine || activeRoutine.status === 'completed') return null;
+    const routine = activeRoutine.routineSnapshot;
+    const step = getCurrentRoutineStep();
+    if (!routine || !step) return null;
+
+    const stepIndex = activeRoutine.currentStepIndex;
+    const totalSteps = routine.steps.length;
+    const awaiting = Boolean(activeRoutine.awaitingTransition) || activeRoutine.status === 'awaiting-transition';
+    const paused = Boolean(activeRoutine.isPaused) || activeRoutine.status === 'paused';
+    const variable = isVariableDurationStep(step);
+    const planned = variable ? 0 : Math.max(1, parseInt(step.durationSeconds, 10) || 1);
+    const elapsed = getRoutineStepElapsedSeconds(activeRoutine, now);
+
+    let displaySeconds = variable ? elapsed : Math.max(0, planned - elapsed);
+    if (awaiting) {
+        if (variable) {
+            const result = (activeRoutine.stepResults || [])
+                .find(item => item.stepIndex === stepIndex);
+            displaySeconds = result ? Math.max(0, Number(result.durationSeconds) || 0) : elapsed;
+        } else {
+            displaySeconds = 0;
+        }
+    }
+
+    const totalSeconds = variable ? 0 : planned;
+    const progressPercent = !variable && planned > 0
+        ? Math.max(0, Math.min(100, ((planned - displaySeconds) / planned) * 100))
+        : 0;
+    const endAt = !variable && !awaiting && !paused
+        ? (Number(activeRoutine.stepStartTime) || now)
+            + (Number(activeRoutine.stepPausedDuration) || 0)
+            + (planned * 1000)
+        : null;
+
+    return {
+        key: `routine:${activeRoutine.executionId}`,
+        source: 'routine',
+        category: step.category || routine.category || 'focus',
+        mode: 'routine',
+        categoryLabel: CATEGORY_META[step.category]?.label
+            || CATEGORY_META[routine.category]?.label
+            || step.category
+            || 'Routine',
+        modeLabel: `Routine · Step ${stepIndex + 1} of ${totalSteps}`,
+        name: step.name || routine.name,
+        status: (paused || awaiting) ? 'paused' : 'running',
+        statusLabel: awaiting ? 'Step complete' : paused ? 'Paused' : 'Running',
+        toggleLabel: awaiting ? 'Continue' : paused ? 'Resume' : 'Pause',
+        displaySeconds,
+        totalSeconds,
+        progressPercent,
+        isCountUp: variable,
+        isOvertime: false,
+        startedAt: Number(activeRoutine.stepStartTime) || null,
+        endAt,
+        isProvisionalEnd: false,
+        timerId: activeRoutine.timerId || null,
+        routineId: routine.id,
+        routineName: routine.name,
+        routineIcon: routine.icon || '⏱️',
+        routineStepIndex: stepIndex,
+        routineStepTotal: totalSteps,
+        routineAwaiting: awaiting
+    };
+}
+
 function buildActiveTimersModel(now = Date.now()) {
     if (currentMode !== 'multi' && currentMode !== 'grill') {
         snapshotCurrentCategoryState();
@@ -1194,7 +3068,7 @@ function buildActiveTimersModel(now = Date.now()) {
 
     const active = [];
 
-    getAllTimers().forEach(timer => {
+    getIndependentTimers().forEach(timer => {
         const status = getTimerActivityStatus(timer, now);
         if (!status) return;
 
@@ -1256,6 +3130,9 @@ function buildActiveTimersModel(now = Date.now()) {
             timerId: timer.id
         });
     });
+
+    const routineEntry = buildRoutineActiveTimerEntry(now);
+    if (routineEntry) active.push(routineEntry);
 
     multiTimers.forEach(timer => {
         const totalSeconds = Math.max(0, timer.totalDuration || timer.duration || 0);
@@ -1362,9 +3239,10 @@ function renderTimeInfoChip(label, value, extraClass = '') {
 }
 
 function renderActiveTimerCard(timer, now = Date.now()) {
-    const statusLabel = timer.status === 'running' ? 'Running' : 'Paused';
-    const toggleLabel = timer.status === 'running' ? 'Pause' : 'Resume';
-    const canAdjust = timer.source !== 'main' || MAIN_TIMER_ADJUSTABLE_MODES.has(timer.mode);
+    const isRoutine = timer.source === 'routine';
+    const statusLabel = timer.statusLabel || (timer.status === 'running' ? 'Running' : 'Paused');
+    const toggleLabel = timer.toggleLabel || (timer.status === 'running' ? 'Pause' : 'Resume');
+    const canAdjust = !isRoutine && (timer.source !== 'main' || MAIN_TIMER_ADJUSTABLE_MODES.has(timer.mode));
     const timeText = `${timer.isOvertime ? '-' : ''}${formatDurationSeconds(timer.displaySeconds)}`;
     const showModeLabel = timer.modeLabel && timer.modeLabel !== timer.categoryLabel;
 
@@ -1384,11 +3262,18 @@ function renderActiveTimerCard(timer, now = Date.now()) {
         <button class="btn-chip subtle timer-more-action" data-timer-action="add" data-timer-key="${escapeHtml(timer.key)}" type="button">+1m</button>
     ` : '';
 
-    const stopLabel = timer.source === 'main' ? 'Stop' : 'Remove';
+    const stopLabel = isRoutine ? 'Stop Routine' : (timer.source === 'main' ? 'Stop' : 'Remove');
     const showProgress = timer.mode !== 'deadline' && (!timer.isCountUp || timer.isOvertime);
+    const routineContext = isRoutine ? `
+        <div class="active-timer-routine">
+            <span class="active-timer-routine-icon" aria-hidden="true">${escapeHtml(timer.routineIcon || '⏱️')}</span>
+            <span class="active-timer-routine-name">${escapeHtml(timer.routineName || 'Routine')}</span>
+            <span class="active-timer-routine-step">Step ${timer.routineStepIndex + 1} of ${timer.routineStepTotal}</span>
+        </div>
+    ` : '';
 
     return `
-        <article class="active-timer-card ${timer.status}" data-timer-key="${escapeHtml(timer.key)}" data-category="${escapeHtml(timer.category)}" data-source="${escapeHtml(timer.source)}" aria-label="${escapeHtml(`${timer.name}, ${statusLabel}, ${timeText} remaining`)}">
+        <article class="active-timer-card ${timer.status}${isRoutine ? ' routine-timer-card' : ''}" data-timer-key="${escapeHtml(timer.key)}" data-category="${escapeHtml(timer.category)}" data-source="${escapeHtml(timer.source)}" aria-label="${escapeHtml(`${timer.name}, ${statusLabel}, ${timeText}${timer.isCountUp ? '' : ' remaining'}`)}">
             <div class="active-timer-card-top">
                 <div class="active-timer-identity">
                     <span class="active-timer-category">${escapeHtml(timer.categoryLabel)}</span>
@@ -1396,10 +3281,11 @@ function renderActiveTimerCard(timer, now = Date.now()) {
                 </div>
                 <span class="active-timer-status ${timer.status}">
                     <span class="status-dot" aria-hidden="true"></span>
-                    ${statusLabel}
+                    ${escapeHtml(statusLabel)}
                 </span>
             </div>
             <h3 class="active-timer-name">${escapeHtml(timer.name)}</h3>
+            ${routineContext}
             <div class="active-timer-time${timer.isOvertime ? ' overtime' : ''}">${timeText}</div>
             ${showProgress ? `
             <div class="active-timer-progress" role="progressbar" aria-label="Timer progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(timer.progressPercent)}">
@@ -1413,8 +3299,8 @@ function renderActiveTimerCard(timer, now = Date.now()) {
                     <summary class="btn-chip subtle" aria-label="More actions for ${escapeHtml(timer.name)}">More</summary>
                     <div class="timer-more-actions">
                         ${adjustActions}
-                        <button class="btn-chip subtle timer-more-action" data-timer-action="reset" data-timer-key="${escapeHtml(timer.key)}" type="button">Reset</button>
-                        <button class="btn-chip subtle timer-more-action danger" data-timer-action="stop" data-timer-key="${escapeHtml(timer.key)}" type="button">${stopLabel}</button>
+                        ${isRoutine ? '' : `<button class="btn-chip subtle timer-more-action" data-timer-action="reset" data-timer-key="${escapeHtml(timer.key)}" type="button">Reset</button>`}
+                        <button class="btn-chip subtle timer-more-action danger" data-timer-action="stop" data-timer-key="${escapeHtml(timer.key)}" type="button">${escapeHtml(stopLabel)}</button>
                     </div>
                 </details>
             </div>
@@ -1484,7 +3370,7 @@ function renderActiveTimersDashboard(force = false) {
     updateActiveTimersBadge();
 
     const signature = [
-        model.active.map(timer => `${timer.key}:${timer.status}:${timer.mode}`).join('|'),
+        model.active.map(timer => `${timer.key}:${timer.status}:${timer.mode}:${timer.name}:${timer.routineStepIndex ?? ''}:${timer.statusLabel || ''}`).join('|'),
         model.completed.map(entry => entry.id).join('|'),
         displayPrefs?.info?.startTime ? 'start' : '',
         displayPrefs?.info?.endTime ? 'end' : '',
@@ -1768,6 +3654,17 @@ function getMainTimerForDashboardEntry(timer) {
 }
 
 function toggleActiveTimer(timer) {
+    if (timer.source === 'routine') {
+        if (!activeRoutine) return;
+        if (activeRoutine.awaitingTransition || activeRoutine.status === 'awaiting-transition') {
+            continueRoutine();
+        } else if (activeRoutine.isPaused) {
+            resumeRoutine();
+        } else {
+            pauseRoutine();
+        }
+        return;
+    }
     if (timer.source === 'main') {
         const mainTimer = getMainTimerForDashboardEntry(timer);
         if (!mainTimer) return;
@@ -1798,7 +3695,9 @@ function resetActiveTimer(timer) {
 }
 
 function stopActiveTimer(timer) {
-    if (timer.source === 'main') {
+    if (timer.source === 'routine') {
+        stopRoutine();
+    } else if (timer.source === 'main') {
         stopMainTimerFromDashboard(getMainTimerForDashboardEntry(timer));
     } else if (timer.source === 'multi') {
         deleteTimer(timer.timerId);
@@ -1827,6 +3726,10 @@ function highlightOpenedTimer(card, focusTarget = null) {
 }
 
 function openActiveTimer(timer) {
+    if (timer.source === 'routine') {
+        openRoutinesExecution();
+        return;
+    }
     if (timer.source === 'main') {
         switchCategory(timer.category, { restore: true, targetMode: timer.mode, timerId: timer.timerId });
         requestAnimationFrame(() => {
@@ -1997,6 +3900,10 @@ function init() {
         if (versionEl) versionEl.textContent = `v${APP_VERSION} (Build ${BUILD_TIME})`;
     }
 
+    // Load routines and execution settings, then seed/restore timers.
+    loadRoutines();
+    loadRoutineSettings();
+
     // Seed one timer per category only after user settings are loaded, then restore saved timers.
     initializeCategoryTimers();
     restoreTimerSessionState();
@@ -2004,9 +3911,12 @@ function init() {
     const initialCategory = CATEGORY_META[savedCategory] ? savedCategory : 'focus';
 
     switchCategory(initialCategory, { restore: true });
+    restoreRoutineExecutionState();
+    renderRoutinesList();
+    updateRoutineNavIndicator();
 
     // Resume the ticker when any timer survived reload, even if the selected category timer is idle.
-    if (anyMainTimerRunning()) {
+    if (anyMainTimerRunning() || isRoutineLive()) {
         if (activeRun) {
             syncActiveRunToClock(activeRun);
             if (isViewingActiveRun()) {
@@ -2019,6 +3929,7 @@ function init() {
         startTickerLoop();
         updateActiveTimerBanner();
         updateCategoryTimerTabs();
+        if (activeRoutine) updateRoutineExecutionUI();
     }
 
     if (nextTurnBtn) nextTurnBtn.onclick = () => nextTurn(true);
@@ -3977,7 +5888,8 @@ function renderHistory() {
 
     history.forEach(item => {
         const li = document.createElement('li');
-        li.className = 'history-item';
+        const isRoutine = item.type === 'routine';
+        li.className = `history-item${isRoutine ? ' routine-history-item' : ''}`;
 
         const dateObj = new Date(item.id);
         const dateStr = dateObj.toLocaleDateString(undefined, {
@@ -3993,10 +5905,34 @@ function renderHistory() {
         const pausedStr = pausedTime > 0 ? `• Paused: ${Math.round(pausedTime / 60)}m` : '';
         const interruptionsStr = interruptions > 0 ? ` (${interruptions} interruptions)` : '';
 
+        let routineDetails = '';
+        if (isRoutine) {
+            const steps = Array.isArray(item.steps) ? item.steps : [];
+            const statusLabel = item.status === 'completed' ? 'Completed' : 'Interrupted';
+            const stepItems = steps.map(step => {
+                const stepStatus = step.status || 'completed';
+                const stepDuration = Number(step.durationSeconds) || 0;
+                return `<li class="history-routine-step ${escapeHtml(stepStatus)}">
+                    <span class="history-routine-step-name">${escapeHtml(step.name || 'Step')}</span>
+                    <span class="history-routine-step-meta">${escapeHtml(stepStatus)} · ${formatDurationSeconds(stepDuration)}</span>
+                </li>`;
+            }).join('');
+            routineDetails = `
+                <div class="history-routine-meta">
+                    <span class="history-routine-badge">${escapeHtml(item.routineIcon || '⏱️')} Routine · ${escapeHtml(statusLabel)}</span>
+                </div>
+                ${steps.length > 0 ? `<details class="history-routine-steps">
+                    <summary>${steps.length} step${steps.length === 1 ? '' : 's'} · ${formatDurationSeconds(item.durationSeconds || 0)}</summary>
+                    <ul class="history-routine-step-list">${stepItems}</ul>
+                </details>` : ''}
+            `;
+        }
+
         li.innerHTML = `
             <div class="history-info">
                 <span class="history-task" contenteditable="true" data-id="${item.id}" data-type="task">${escapeHtml(item.task)}</span>
                 <span class="history-time" contenteditable="true" data-id="${item.id}" data-type="date">${escapeHtml(dateStr)}</span>
+                ${routineDetails}
                 <div class="history-stats">${pausedStr}${interruptionsStr}</div>
             </div>
             <div class="history-actions">
@@ -4175,7 +6111,7 @@ function syncTimerStateToForeground(timer) {
     }
 }
 
-function buildRunForTimer(timer, now = Date.now()) {
+function buildRunForTimer(timer, now = Date.now(), options = {}) {
     const state = timer.state || {};
     const mode = getTimerMode(timer);
     let duration = Number(state.timeLeft);
@@ -4208,6 +6144,10 @@ function buildRunForTimer(timer, now = Date.now()) {
         startedAt: mode === 'deadline' ? null : (state.sessionStartedAt || now),
         breathPhaseStartTime: null
     };
+    const routineId = options.routineId || timer.routineId || null;
+    const executionId = options.executionId || timer.routineExecutionId || null;
+    if (routineId) run.routineId = routineId;
+    if (executionId) run.routineExecutionId = executionId;
     timer.run = run;
     return run;
 }
@@ -4222,7 +6162,7 @@ function startTimerRun(timer, options = {}) {
         state.pauseStartTime = null;
     }
 
-    const run = buildRunForTimer(timer);
+    const run = buildRunForTimer(timer, Date.now(), options);
     if (isTimerSelected(timer)) {
         activeRun = run;
         expectedEndTime = run.expectedEndTime;
@@ -4281,7 +6221,7 @@ function clearActiveRun() {
     breathPhaseStartTime = null;
     isRunning = false;
 
-    if (!anyMainTimerRunning() && timerId) {
+    if (!anyMainTimerRunning() && !isRoutineLive() && timerId) {
         clearInterval(timerId);
         timerId = null;
     }
@@ -4306,6 +6246,10 @@ function startBackgroundRun(category, mode) {
 
 function advanceBackgroundTimer(timer, now = Date.now()) {
     if (!timer || !timer.run) return;
+    if (timer.isRoutineTimer || timer.run.routineId) {
+        advanceRoutineStepTimer(timer, now);
+        return;
+    }
     const mode = timer.run.mode;
     const state = timer.state;
 
@@ -4406,67 +6350,6 @@ function persistSessionSettings() {
     }));
 }
 
-function completeBackgroundTimer(timer, now = Date.now()) {
-    if (!timer || !timer.run) return;
-    const state = timer.state;
-    const mode = timer.run.mode;
-    const durationSeconds = Math.max(0, state.currentSessionDuration || 0);
-    const completionName = getTimerCompletionName(timer);
-
-    timer.run = null;
-    state.sessionStartedAt = null;
-    state.pauseStartTime = null;
-
-    recordTimerCompletion({
-        source: 'main',
-        category: timer.category,
-        mode,
-        name: completionName,
-        durationSeconds
-    });
-
-    if (mode === 'focus') {
-        addToHistory(
-            state.taskTitle || timer.name || 'Focus',
-            Math.round(durationSeconds / 60),
-            state.sessionInterruptions || 0,
-            state.sessionPausedTime || 0
-        );
-        focusCount++;
-        state.sessionInterruptions = 0;
-        state.sessionPausedTime = 0;
-        state.timeLeft = getTimerDefaultDuration(timer, 'focus');
-        state.currentSessionDuration = state.timeLeft;
-        persistSessionSettings();
-    } else if (mode === 'interval') {
-        state.currentCycle = 1;
-        state.isIntervalRest = false;
-        state.timeLeft = state.intervalWorkTime || intervalWorkTime;
-        state.currentSessionDuration = state.timeLeft;
-    } else {
-        state.timeLeft = getTimerDefaultDuration(timer, mode);
-        state.currentSessionDuration = state.timeLeft;
-        if (mode === 'breath') {
-            state.breathPhaseIndex = 0;
-            state.breathTimeInPhase = 0;
-        }
-        if (mode === 'turns') state.isOvertime = false;
-    }
-
-    playFeedback('completion');
-    showNotification(mode === 'focus' ? 'Focus complete! Take a break.' : 'Timer complete!');
-
-    if (mode === 'focus') {
-        autoTransitionBackgroundTimer(timer);
-    }
-
-    saveTimerSessionState();
-    updateCategoryTimerTabs();
-    updateCategoryRunningIndicators();
-    updateActiveTimerBanner();
-    if (currentView === 'timers') renderActiveTimersDashboard(true);
-}
-
 function autoTransitionBackgroundTimer(timer) {
     const state = timer.state;
     let nextMode = null;
@@ -4513,10 +6396,15 @@ function startTickerLoop() {
         const currentTime = Date.now();
         tickBackgroundTimers(currentTime);
 
+        if (activeRoutine) {
+            updateRoutineExecutionUI();
+            if (currentView === 'timers') renderActiveTimersDashboard();
+        }
+
         if (!activeRun) {
             updateCategoryTimerTabTimes();
             updateActiveTimerBanner();
-            if (!anyMainTimerRunning() && timerId) {
+            if (!anyMainTimerRunning() && !isRoutineLive() && timerId) {
                 clearInterval(timerId);
                 timerId = null;
             }
@@ -4616,6 +6504,14 @@ function startTickerLoop() {
             run.mode !== 'turns' &&
             catState.timeLeft <= 0
         ) {
+            // Routine-owned foreground timer completion: delegate to the routine
+            // orchestrator so independent-timer side-effects do not fire.
+            if (activeRun && activeRun.routineId && activeRoutine && activeRoutine.isRunning && activeRun.routineId === activeRoutine.routineId) {
+                clearActiveRun();
+                completeCurrentRoutineStep();
+                return;
+            }
+
             const completedMode = run.mode;
             const completedCategory = run.category;
             const completedDur = catState.currentSessionDuration;
@@ -4714,6 +6610,11 @@ function startTickerLoop() {
 
         updateCategoryTimerTabTimes();
         updateActiveTimerBanner();
+
+        // Keep the routine execution panel in sync while a routine is live.
+        if (activeRoutine) {
+            updateRoutineExecutionUI();
+        }
     }, 1000);
 }
 
@@ -5511,6 +7412,697 @@ clearHistoryBtn.addEventListener('click', () => {
         renderHistory();
     }
 });
+
+// ==================== Routines UI ====================
+
+let routineEditorRoutineId = null;
+let routineEditorDraft = null;
+
+function escapeAttribute(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+}
+
+function formatRoutineEstimate(routine) {
+    const total = computeRoutineDuration(routine);
+    const openEnded = countVariableDurationSteps(routine);
+    const parts = [];
+    if (total > 0) parts.push(formatDurationSeconds(total));
+    if (openEnded > 0) parts.push(`${openEnded} open-ended`);
+    return parts.length > 0 ? parts.join(' + ') : '00:00';
+}
+
+function renderCategoryOptions(selected) {
+    return Object.entries(CATEGORY_META).map(([value, meta]) =>
+        `<option value="${escapeAttribute(value)}"${value === selected ? ' selected' : ''}>${escapeHtml(meta.label)}</option>`
+    ).join('');
+}
+
+function renderStepTypeOptions(selected) {
+    return ROUTINE_STEP_TYPES.map(type =>
+        `<option value="${escapeAttribute(type.value)}"${type.value === selected ? ' selected' : ''}>${escapeHtml(type.label)}</option>`
+    ).join('');
+}
+
+function updateRoutinesToolbarVisibility(visible) {
+    if (routinesToolbar) routinesToolbar.classList.toggle('hidden', !visible);
+}
+
+function updateRoutinesActiveBanner() {
+    if (!routinesActiveBanner) return;
+    const live = isRoutineLive();
+    routinesActiveBanner.classList.toggle('hidden', !live);
+    if (!live || !activeRoutine) return;
+    const routine = activeRoutine.routineSnapshot;
+    const stepNumber = Math.min(activeRoutine.currentStepIndex + 1, routine.steps.length);
+    const paused = activeRoutine.isPaused || activeRoutine.status === 'paused';
+    const awaiting = activeRoutine.awaitingTransition || activeRoutine.status === 'awaiting-transition';
+    const status = awaiting ? 'waiting for next step' : paused ? 'paused' : 'running';
+    if (routinesActiveBannerText) {
+        routinesActiveBannerText.textContent = `${routine.icon || '⏱️'} ${routine.name} · Step ${stepNumber} of ${routine.steps.length} · ${status}`;
+    }
+}
+
+function updateRoutineNavIndicator() {
+    const live = isRoutineLive();
+    [routinesNavDot, mobileRoutinesActiveDot].forEach(dot => {
+        if (dot) dot.classList.toggle('hidden', !live);
+    });
+    [routinesBtn, mobileRoutinesBtn].forEach(btn => {
+        if (btn) btn.classList.toggle('has-active-routine', live);
+    });
+    updateRoutinesActiveBanner();
+}
+
+function openRoutinesPanel() {
+    if (!routinesModal || !routinesLibraryPanel || !routinesEditorPanel || !routinesExecutionPanel) return;
+    routinesModal.classList.add('open');
+    routinesModal.setAttribute('aria-hidden', 'false');
+    showRoutinesLibrary();
+    renderRoutinesList();
+    updateRoutineNavIndicator();
+}
+
+function closeRoutinesPanel() {
+    if (!routinesModal) return;
+    routinesModal.classList.remove('open');
+    routinesModal.setAttribute('aria-hidden', 'true');
+    routineEditorRoutineId = null;
+    routineEditorDraft = null;
+    showRoutinesLibrary();
+}
+
+function showRoutinesLibrary() {
+    if (!routinesLibraryPanel || !routinesEditorPanel || !routinesExecutionPanel) return;
+    routinesLibraryPanel.classList.remove('hidden');
+    routinesEditorPanel.classList.add('hidden');
+    routinesExecutionPanel.classList.add('hidden');
+    updateRoutinesToolbarVisibility(true);
+    const title = document.getElementById('routines-modal-title');
+    if (title) title.textContent = 'Routines';
+    updateRoutinesActiveBanner();
+}
+
+function showRoutineEditor() {
+    if (!routinesLibraryPanel || !routinesEditorPanel || !routinesExecutionPanel) return;
+    routinesLibraryPanel.classList.add('hidden');
+    routinesEditorPanel.classList.remove('hidden');
+    routinesExecutionPanel.classList.add('hidden');
+    updateRoutinesToolbarVisibility(false);
+    const title = document.getElementById('routines-modal-title');
+    if (title) title.textContent = routineEditorRoutineId ? 'Edit Routine' : 'New Routine';
+    renderRoutineEditor();
+}
+
+function showRoutineExecution() {
+    if (!routinesLibraryPanel || !routinesEditorPanel || !routinesExecutionPanel) return;
+    routinesLibraryPanel.classList.add('hidden');
+    routinesEditorPanel.classList.add('hidden');
+    routinesExecutionPanel.classList.remove('hidden');
+    updateRoutinesToolbarVisibility(false);
+    const title = document.getElementById('routines-modal-title');
+    if (title) title.textContent = activeRoutine ? 'Routine' : 'Routines';
+    updateRoutineExecutionUI();
+}
+
+function openRoutinesExecution() {
+    if (!activeRoutine || !routinesModal) return;
+    routinesModal.classList.add('open');
+    routinesModal.setAttribute('aria-hidden', 'false');
+    showRoutineExecution();
+    updateRoutineNavIndicator();
+}
+
+function getFilteredRoutines() {
+    const term = (routinesSearch ? routinesSearch.value : '').toLowerCase().trim();
+    const selectedCategory = routinesCategoryFilter ? routinesCategoryFilter.value : 'all';
+    const favoritesOnly = routinesFavoritesToggle ? routinesFavoritesToggle.checked : false;
+    return routines.filter(routine => {
+        if (favoritesOnly && !routine.favorite) return false;
+        if (selectedCategory && selectedCategory !== 'all' && routine.category !== selectedCategory) return false;
+        if (!term) return true;
+        const stepText = Array.isArray(routine.steps)
+            ? routine.steps.map(step => `${step.name || ''} ${step.description || ''}`).join(' ')
+            : '';
+        const haystack = `${routine.name} ${routine.description || ''} ${(routine.tags || []).join(' ')} ${stepText}`.toLowerCase();
+        return haystack.includes(term);
+    }).sort((a, b) => {
+        if (a.favorite !== b.favorite) return b.favorite - a.favorite;
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+}
+
+function renderRoutinesList() {
+    if (!routinesList || !routinesEmpty) return;
+    updateRoutinesActiveBanner();
+    const items = getFilteredRoutines();
+    const hasAnyRoutines = routines.length > 0;
+    routinesEmpty.classList.toggle('hidden', items.length > 0);
+    if (items.length === 0) {
+        const title = routinesEmpty.querySelector('h3');
+        const copy = routinesEmpty.querySelector('p');
+        if (title) title.textContent = hasAnyRoutines ? 'No routines match' : 'No routines yet';
+        if (copy) {
+            copy.textContent = hasAnyRoutines
+                ? 'Try a different search, category, or favourites filter.'
+                : 'Create your first routine to save a sequence of activities and launch it whenever you need it.';
+        }
+        if (routinesEmptyNewBtn) routinesEmptyNewBtn.classList.toggle('hidden', hasAnyRoutines);
+    }
+
+    routinesList.innerHTML = items.map(routine => {
+        const stepCount = routine.stepCount || routine.steps.length;
+        const est = formatRoutineEstimate(routine);
+        const categoryLabel = CATEGORY_META[routine.category]?.label || routine.category;
+        const isBuiltIn = Boolean(routine.builtIn);
+        const idAttr = escapeAttribute(routine.id);
+        return `
+            <div class="routine-card${isBuiltIn ? ' built-in' : ''}${routine.favorite ? ' favorite' : ''}"
+                 role="button" tabindex="0"
+                 aria-label="${escapeAttribute(`${routine.name}, ${stepCount} steps, ${est}`)}"
+                 data-routine-id="${idAttr}">
+                <div class="routine-icon" aria-hidden="true">${escapeHtml(routine.icon || '⏱️')}</div>
+                <div class="routine-card-info">
+                    <span class="routine-card-name">${escapeHtml(routine.name)}</span>
+                    <span class="routine-card-meta">${stepCount} step${stepCount !== 1 ? 's' : ''} · ${escapeHtml(est)} · ${escapeHtml(categoryLabel)}${isBuiltIn ? ' · example' : ''}</span>
+                </div>
+                <div class="routine-card-actions">
+                    <button class="routine-card-action routine-card-fav" title="${routine.favorite ? 'Unfavourite' : 'Favourite'}" aria-label="${routine.favorite ? 'Unfavourite' : 'Favourite'} ${escapeAttribute(routine.name)}" type="button">${routine.favorite ? '♥' : '☆'}</button>
+                    <button class="routine-card-action routine-card-edit" title="Edit" aria-label="Edit ${escapeAttribute(routine.name)}" type="button">✎</button>
+                    <button class="routine-card-action routine-card-duplicate" title="Duplicate" aria-label="Duplicate ${escapeAttribute(routine.name)}" type="button">⧉</button>
+                    <button class="routine-card-action routine-card-play" title="Start" aria-label="Start ${escapeAttribute(routine.name)}" type="button">▶</button>
+                    <button class="routine-card-action routine-card-delete" title="Delete" aria-label="Delete ${escapeAttribute(routine.name)}" type="button">✕</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    routinesList.querySelectorAll('.routine-card').forEach(card => {
+        const id = card.dataset.routineId;
+        card.addEventListener('click', (e) => {
+            if (e.target.closest('.routine-card-action')) return;
+            startRoutineFromLibrary(id);
+        });
+        card.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                startRoutineFromLibrary(id);
+            }
+        });
+
+        const playBtn = card.querySelector('.routine-card-play');
+        if (playBtn) playBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            startRoutineFromLibrary(id);
+        });
+        const editBtn = card.querySelector('.routine-card-edit');
+        if (editBtn) editBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openRoutineEditor(id);
+        });
+        const duplicateBtn = card.querySelector('.routine-card-duplicate');
+        if (duplicateBtn) duplicateBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            duplicateRoutineFromLibrary(id);
+        });
+        const delBtn = card.querySelector('.routine-card-delete');
+        if (delBtn) delBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            deleteRoutineFromLibrary(id);
+        });
+        const favBtn = card.querySelector('.routine-card-fav');
+        if (favBtn) favBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleFavorite(id);
+            renderRoutinesList();
+        });
+    });
+}
+
+function openRoutineEditor(id) {
+    routineEditorRoutineId = id || null;
+    const routine = id ? getRoutineById(id) : null;
+    if (id && !routine) {
+        routineEditorRoutineId = null;
+    }
+    routineEditorDraft = {
+        id: routine ? routine.id : null,
+        name: routine ? routine.name : '',
+        description: routine ? routine.description : '',
+        icon: routine ? (routine.icon || '⏱️') : '⏱️',
+        category: routine ? routine.category : 'focus',
+        favorite: Boolean(routine && routine.favorite),
+        builtIn: Boolean(routine && routine.builtIn),
+        steps: routine
+            ? routine.steps.map(step => ({ ...step, config: { ...(step.config || {}) } }))
+            : [getDefaultStepConfig(ROUTINE_STEP_TYPE_COUNTDOWN)]
+    };
+    if (routineEditorErrors) {
+        routineEditorErrors.classList.add('hidden');
+        routineEditorErrors.innerHTML = '';
+    }
+    showRoutineEditor();
+}
+
+function newRoutine() {
+    openRoutineEditor(null);
+}
+
+function closeRoutineEditor() {
+    routineEditorRoutineId = null;
+    routineEditorDraft = null;
+    showRoutinesLibrary();
+}
+
+function showRoutineEditorErrors(errors) {
+    if (!routineEditorErrors) return;
+    if (!errors || errors.length === 0) {
+        routineEditorErrors.classList.add('hidden');
+        routineEditorErrors.innerHTML = '';
+        return;
+    }
+    routineEditorErrors.classList.remove('hidden');
+    routineEditorErrors.innerHTML = errors
+        .map(error => `<div class="routine-editor-error">${escapeHtml(error)}</div>`)
+        .join('');
+}
+
+function updateRoutineEditorSummary() {
+    if (!routineEditorSummary || !routineEditorDraft) return;
+    const total = computeRoutineDuration(routineEditorDraft);
+    const openEnded = countVariableDurationSteps(routineEditorDraft);
+    const count = routineEditorDraft.steps.length;
+    const openText = openEnded > 0 ? ` + ${openEnded} open-ended` : '';
+    routineEditorSummary.textContent = `Estimated total: ${formatDurationSeconds(total)}${openText} · ${count} step${count === 1 ? '' : 's'}`;
+}
+
+function renderRoutineStepCard(step, index) {
+    const variable = isVariableDurationStep(step);
+    const durationValue = variable ? '' : Number(((Number(step.durationSeconds) || 0) / 60).toFixed(2));
+    const stepIdAttr = escapeAttribute(step.id || '');
+    return `
+        <div class="routine-step-card" data-step-id="${stepIdAttr}" data-step-index="${index}">
+            <div class="routine-step-card-header">
+                <span class="routine-step-number">Step ${index + 1}</span>
+                <div class="routine-step-actions">
+                    <button class="routine-step-action routine-step-up" title="Move up" aria-label="Move step ${index + 1} up" type="button"${index === 0 ? ' disabled' : ''}>▲</button>
+                    <button class="routine-step-action routine-step-down" title="Move down" aria-label="Move step ${index + 1} down" type="button"${index === routineEditorDraft.steps.length - 1 ? ' disabled' : ''}>▼</button>
+                    <button class="routine-step-action routine-step-dup" title="Duplicate" aria-label="Duplicate step ${index + 1}" type="button">⧉</button>
+                    <button class="routine-step-action routine-step-del" title="Remove step" aria-label="Remove step ${index + 1}" type="button">✕</button>
+                </div>
+            </div>
+            <div class="routine-step-grid">
+                <label class="routine-step-field routine-step-field-wide">
+                    <span>Step name</span>
+                    <input type="text" class="select-input" data-step-field="name" maxlength="60" value="${escapeAttribute(step.name || '')}" placeholder="Step name">
+                </label>
+                <label class="routine-step-field">
+                    <span>Activity type</span>
+                    <select class="select-input" data-step-field="type">
+                        ${renderStepTypeOptions(step.type || ROUTINE_STEP_TYPE_COUNTDOWN)}
+                    </select>
+                </label>
+                <label class="routine-step-field">
+                    <span>Category</span>
+                    <select class="select-input" data-step-field="category">
+                        ${renderCategoryOptions(step.category || getStepCategoryForType(step.type))}
+                    </select>
+                </label>
+                <label class="routine-step-field">
+                    <span>Duration (minutes)</span>
+                    <input type="number" class="select-input" data-step-field="duration" min="0.01" max="1440" step="0.01"
+                        value="${variable ? '' : escapeAttribute(durationValue)}"
+                        placeholder="${variable ? 'Open-ended' : 'Minutes'}"${variable ? ' disabled' : ''}>
+                </label>
+                <label class="routine-step-field">
+                    <span>After step</span>
+                    <select class="select-input" data-step-field="transitionBehaviour">
+                        <option value="auto"${step.transitionBehaviour !== 'confirm' ? ' selected' : ''}>Auto advance</option>
+                        <option value="confirm"${step.transitionBehaviour === 'confirm' ? ' selected' : ''}>Wait for confirmation</option>
+                    </select>
+                </label>
+                <label class="routine-step-field routine-step-field-wide">
+                    <span>Short description</span>
+                    <input type="text" class="select-input" data-step-field="description" maxlength="300" value="${escapeAttribute(step.description || '')}" placeholder="What is this step?">
+                </label>
+            </div>
+            <details class="routine-step-more">
+                <summary>Instructions & options</summary>
+                <div class="routine-step-more-body">
+                    <label class="routine-step-field">
+                        <span>Instructions before starting</span>
+                        <textarea class="select-input" data-step-field="preparationInstructions" maxlength="500" rows="2" placeholder="Optional guidance shown while this step runs">${escapeHtml(step.preparationInstructions || '')}</textarea>
+                    </label>
+                    <label class="routine-step-field">
+                        <span>Instructions on completion</span>
+                        <textarea class="select-input" data-step-field="completionInstructions" maxlength="500" rows="2" placeholder="Optional guidance shown when the step finishes">${escapeHtml(step.completionInstructions || '')}</textarea>
+                    </label>
+                    <div class="routine-step-toggles">
+                        <label class="routine-step-toggle"><input type="checkbox" data-step-field="sound"${step.sound !== false ? ' checked' : ''}> <span>Step sound</span></label>
+                        <label class="routine-step-toggle"><input type="checkbox" data-step-field="notification"${step.notification !== false ? ' checked' : ''}> <span>Notification</span></label>
+                        <label class="routine-step-toggle"><input type="checkbox" data-step-field="skippable"${step.skippable !== false ? ' checked' : ''}> <span>Skippable</span></label>
+                        <label class="routine-step-toggle"><input type="checkbox" data-step-field="repeatable"${step.repeatable ? ' checked' : ''}> <span>Repeatable</span></label>
+                    </div>
+                </div>
+            </details>
+        </div>
+    `;
+}
+
+function renderRoutineEditor() {
+    if (!routineStepsList || !routineNameInput || !routineDescriptionInput || !routineIconInput || !routineCategoryInput || !routineFavoriteToggle) return;
+    if (!routineEditorDraft) return;
+
+    const draft = routineEditorDraft;
+    routineNameInput.value = draft.name || '';
+    routineDescriptionInput.value = draft.description || '';
+    routineIconInput.value = draft.icon || '⏱️';
+    routineCategoryInput.innerHTML = renderCategoryOptions(draft.category || 'focus');
+    routineCategoryInput.value = draft.category || 'focus';
+    routineFavoriteToggle.checked = Boolean(draft.favorite);
+    if (routineDeleteBtn) {
+        routineDeleteBtn.style.display = routineEditorRoutineId ? '' : 'none';
+        routineDeleteBtn.disabled = !routineEditorRoutineId;
+    }
+    if (routineDuplicateBtn) routineDuplicateBtn.disabled = false;
+    if (routineAddStepBtn) routineAddStepBtn.disabled = draft.steps.length >= 50;
+
+    routineStepsList.innerHTML = draft.steps
+        .map((step, index) => renderRoutineStepCard(step, index))
+        .join('');
+
+    routineStepsList.querySelectorAll('.routine-step-card').forEach(card => {
+        const index = Number(card.dataset.stepIndex);
+        const step = draft.steps[index];
+        if (!step) return;
+
+        card.querySelectorAll('[data-step-field]').forEach(field => {
+            const fieldName = field.dataset.stepField;
+            if (fieldName === 'type') {
+                field.addEventListener('change', () => {
+                    const nextType = field.value;
+                    if (!isRoutineStepType(nextType)) return;
+                    step.type = nextType;
+                    if (isVariableDurationStep(step)) {
+                        step.durationSeconds = 0;
+                    } else {
+                        const defaults = ROUTINE_STEP_TYPE_DEFAULTS[nextType];
+                        step.durationSeconds = defaults ? defaults.durationSeconds : 60;
+                    }
+                    step.category = getStepCategoryForType(nextType);
+                    renderRoutineEditor();
+                });
+                return;
+            }
+            if (fieldName === 'category') {
+                field.addEventListener('change', () => {
+                    step.category = field.value;
+                });
+                return;
+            }
+            if (fieldName === 'transitionBehaviour') {
+                field.addEventListener('change', () => {
+                    step.transitionBehaviour = field.value === 'confirm' ? 'confirm' : 'auto';
+                });
+                return;
+            }
+            if (fieldName === 'duration') {
+                field.addEventListener('input', () => {
+                    const minutes = parseFloat(field.value);
+                    step.durationSeconds = Number.isFinite(minutes)
+                        ? Math.max(0, Math.round(minutes * 60))
+                        : 0;
+                    updateRoutineEditorSummary();
+                });
+                return;
+            }
+            if (['sound', 'notification', 'skippable', 'repeatable'].includes(fieldName)) {
+                field.addEventListener('change', () => {
+                    step[fieldName] = field.checked;
+                });
+                return;
+            }
+            field.addEventListener('input', () => {
+                step[fieldName] = field.value;
+            });
+        });
+
+        const upBtn = card.querySelector('.routine-step-up');
+        if (upBtn) upBtn.addEventListener('click', () => moveEditorStep(index, index - 1));
+        const downBtn = card.querySelector('.routine-step-down');
+        if (downBtn) downBtn.addEventListener('click', () => moveEditorStep(index, index + 1));
+        const dupBtn = card.querySelector('.routine-step-dup');
+        if (dupBtn) dupBtn.addEventListener('click', () => duplicateEditorStep(index));
+        const delBtn = card.querySelector('.routine-step-del');
+        if (delBtn) delBtn.addEventListener('click', () => removeEditorStep(index));
+    });
+
+    updateRoutineEditorSummary();
+    updateRoutinesToolbarVisibility(false);
+}
+
+function moveEditorStep(fromIndex, toIndex) {
+    if (!routineEditorDraft) return;
+    const steps = routineEditorDraft.steps;
+    if (fromIndex < 0 || fromIndex >= steps.length || toIndex < 0 || toIndex >= steps.length) return;
+    const [moved] = steps.splice(fromIndex, 1);
+    steps.splice(toIndex, 0, moved);
+    renderRoutineEditor();
+}
+
+function duplicateEditorStep(index) {
+    if (!routineEditorDraft) return;
+    const step = routineEditorDraft.steps[index];
+    if (!step) return;
+    const copy = {
+        ...step,
+        id: generateId(),
+        config: { ...(step.config || {}) }
+    };
+    routineEditorDraft.steps.splice(index + 1, 0, copy);
+    renderRoutineEditor();
+}
+
+function removeEditorStep(index) {
+    if (!routineEditorDraft) return;
+    if (routineEditorDraft.steps.length <= 1) {
+        showRoutineEditorErrors(['A routine needs at least one step.']);
+        return;
+    }
+    routineEditorDraft.steps.splice(index, 1);
+    renderRoutineEditor();
+}
+
+function addRoutineStep() {
+    if (!routineEditorDraft) return;
+    if (routineEditorDraft.steps.length >= 50) {
+        showRoutineEditorErrors(['A routine can have at most 50 steps.']);
+        return;
+    }
+    routineEditorDraft.steps.push(getDefaultStepConfig(ROUTINE_STEP_TYPE_COUNTDOWN));
+    renderRoutineEditor();
+    const lastCard = routineStepsList ? routineStepsList.lastElementChild : null;
+    if (lastCard && lastCard.scrollIntoView) {
+        lastCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+}
+
+function saveRoutineFromEditor() {
+    if (!routineEditorDraft) return;
+
+    routineEditorDraft.name = routineNameInput ? routineNameInput.value : routineEditorDraft.name;
+    routineEditorDraft.description = routineDescriptionInput ? routineDescriptionInput.value : routineEditorDraft.description;
+    routineEditorDraft.icon = routineIconInput ? routineIconInput.value : routineEditorDraft.icon;
+    routineEditorDraft.category = routineCategoryInput ? routineCategoryInput.value : routineEditorDraft.category;
+    routineEditorDraft.favorite = routineFavoriteToggle ? routineFavoriteToggle.checked : routineEditorDraft.favorite;
+
+    const payload = {
+        id: routineEditorRoutineId || undefined,
+        name: String(routineEditorDraft.name || '').trim(),
+        description: String(routineEditorDraft.description || '').trim(),
+        icon: String(routineEditorDraft.icon || '⏱️').trim() || '⏱️',
+        category: routineEditorDraft.category || 'focus',
+        favorite: Boolean(routineEditorDraft.favorite),
+        builtIn: Boolean(routineEditorDraft.builtIn),
+        steps: routineEditorDraft.steps.map((step, index) => ({
+            ...step,
+            name: String(step.name || '').trim(),
+            description: String(step.description || '').trim(),
+            preparationInstructions: String(step.preparationInstructions || '').trim(),
+            completionInstructions: String(step.completionInstructions || '').trim(),
+            category: step.category || getStepCategoryForType(step.type),
+            type: isRoutineStepType(step.type) ? step.type : ROUTINE_STEP_TYPE_COUNTDOWN,
+            durationSeconds: isVariableDurationStep(step)
+                ? 0
+                : Number(step.durationSeconds)
+        }))
+    };
+
+    const result = routineEditorRoutineId
+        ? updateRoutine(routineEditorRoutineId, payload)
+        : addRoutine(payload);
+
+    if (!result.ok) {
+        showRoutineEditorErrors(result.errors);
+        return;
+    }
+
+    routineEditorRoutineId = null;
+    routineEditorDraft = null;
+    showRoutinesLibrary();
+    renderRoutinesList();
+    updateRoutineNavIndicator();
+}
+
+function duplicateRoutineFromLibrary(id) {
+    const copy = duplicateRoutine(id);
+    if (!copy) return;
+    renderRoutinesList();
+}
+
+function deleteRoutineFromLibrary(id) {
+    const routine = getRoutineById(id);
+    if (!routine) return;
+    if (!confirm(`Delete routine "${routine.name}"?`)) return;
+    deleteRoutine(id);
+    renderRoutinesList();
+    updateRoutineNavIndicator();
+}
+
+function duplicateRoutineFromEditor() {
+    if (!routineEditorDraft) return;
+    if (routineEditorRoutineId) {
+        const copy = duplicateRoutine(routineEditorRoutineId);
+        if (copy) {
+            renderRoutinesList();
+            openRoutineEditor(copy.id);
+        }
+        return;
+    }
+    const copy = JSON.parse(JSON.stringify(routineEditorDraft));
+    copy.id = null;
+    copy.builtIn = false;
+    copy.name = getUniqueRoutineName(`${copy.name || 'Routine'} (Copy)`);
+    copy.steps = (copy.steps || []).map(step => ({ ...step, id: generateId() }));
+    routineEditorDraft = copy;
+    renderRoutineEditor();
+}
+
+function deleteRoutineFromEditor() {
+    if (!routineEditorRoutineId) return;
+    const routine = getRoutineById(routineEditorRoutineId);
+    if (!routine) return;
+    if (!confirm(`Delete routine "${routine.name}"?`)) return;
+    deleteRoutine(routineEditorRoutineId);
+    routineEditorRoutineId = null;
+    routineEditorDraft = null;
+    showRoutinesLibrary();
+    renderRoutinesList();
+    updateRoutineNavIndicator();
+}
+
+function startRoutineFromLibrary(id) {
+    const result = startRoutine(id);
+    if (!result.ok) {
+        alert(result.errors.join('\n'));
+        return;
+    }
+    showRoutineExecution();
+    updateRoutineNavIndicator();
+}
+
+function stopRoutineFromExecution() {
+    if (!activeRoutine) return;
+    if (!stopRoutine()) return;
+    showRoutinesLibrary();
+    renderRoutinesList();
+    updateRoutineNavIndicator();
+}
+
+function updateRoutineEditorTopField(field, value) {
+    if (!routineEditorDraft) return;
+    routineEditorDraft[field] = value;
+}
+
+// Wire up routines UI listeners
+if (routinesBtn) routinesBtn.addEventListener('click', openRoutinesPanel);
+if (mobileRoutinesBtn) mobileRoutinesBtn.addEventListener('click', openRoutinesPanel);
+if (closeRoutinesBtn) closeRoutinesBtn.addEventListener('click', closeRoutinesPanel);
+if (routinesModal) routinesModal.addEventListener('click', (e) => {
+    if (e.target === routinesModal) closeRoutinesPanel();
+});
+if (routinesNewBtn) routinesNewBtn.addEventListener('click', newRoutine);
+if (routinesEmptyNewBtn) routinesEmptyNewBtn.addEventListener('click', newRoutine);
+if (routinesEditorBack) routinesEditorBack.addEventListener('click', closeRoutineEditor);
+if (routineCancelBtn) routineCancelBtn.addEventListener('click', closeRoutineEditor);
+if (routinesExecBack) routinesExecBack.addEventListener('click', () => {
+    showRoutinesLibrary();
+    renderRoutinesList();
+});
+if (routinesOpenActiveBtn) routinesOpenActiveBtn.addEventListener('click', openRoutinesExecution);
+if (routineAddStepBtn) routineAddStepBtn.addEventListener('click', addRoutineStep);
+if (routineSaveBtn) routineSaveBtn.addEventListener('click', saveRoutineFromEditor);
+if (routineDeleteBtn) routineDeleteBtn.addEventListener('click', deleteRoutineFromEditor);
+if (routineDuplicateBtn) routineDuplicateBtn.addEventListener('click', duplicateRoutineFromEditor);
+if (routineNameInput) routineNameInput.addEventListener('input', () => updateRoutineEditorTopField('name', routineNameInput.value));
+if (routineDescriptionInput) routineDescriptionInput.addEventListener('input', () => updateRoutineEditorTopField('description', routineDescriptionInput.value));
+if (routineIconInput) routineIconInput.addEventListener('input', () => updateRoutineEditorTopField('icon', routineIconInput.value));
+if (routineCategoryInput) routineCategoryInput.addEventListener('change', () => updateRoutineEditorTopField('category', routineCategoryInput.value));
+if (routineFavoriteToggle) routineFavoriteToggle.addEventListener('change', () => updateRoutineEditorTopField('favorite', routineFavoriteToggle.checked));
+
+if (execPrevBtn) execPrevBtn.addEventListener('click', () => {
+    previousRoutineStep();
+    updateRoutineExecutionUI();
+});
+if (execToggleBtn) execToggleBtn.addEventListener('click', () => {
+    if (!activeRoutine) return;
+    if (activeRoutine.isPaused) resumeRoutine(); else pauseRoutine();
+    updateRoutineExecutionUI();
+});
+if (execCompleteBtn) execCompleteBtn.addEventListener('click', () => {
+    if (!activeRoutine) return;
+    if (activeRoutine.awaitingTransition || activeRoutine.status === 'awaiting-transition') {
+        continueRoutine();
+    } else {
+        completeCurrentRoutineStep();
+    }
+    updateRoutineExecutionUI();
+});
+if (execSkipBtn) execSkipBtn.addEventListener('click', () => {
+    skipCurrentRoutineStep();
+    updateRoutineExecutionUI();
+});
+if (execRestartBtn) execRestartBtn.addEventListener('click', () => {
+    restartCurrentRoutineStep();
+    updateRoutineExecutionUI();
+});
+if (execStopBtn) execStopBtn.addEventListener('click', stopRoutineFromExecution);
+if (execRepeatBtn) execRepeatBtn.addEventListener('click', () => {
+    if (!activeRoutine) return;
+    const snapshot = activeRoutine.routineSnapshot;
+    clearCompletedRoutineState();
+    const result = startRoutine(snapshot);
+    if (!result.ok) {
+        alert(result.errors.join('\n'));
+        return;
+    }
+    showRoutineExecution();
+});
+if (execLibraryBtn) execLibraryBtn.addEventListener('click', () => {
+    if (activeRoutine && activeRoutine.status === 'completed') {
+        clearCompletedRoutineState();
+    }
+    showRoutinesLibrary();
+    renderRoutinesList();
+});
+if (routinesSearch) routinesSearch.addEventListener('input', renderRoutinesList);
+if (routinesCategoryFilter) routinesCategoryFilter.addEventListener('change', renderRoutinesList);
+if (routinesFavoritesToggle) routinesFavoritesToggle.addEventListener('change', renderRoutinesList);
+
+// ==================== End Routines UI ====================
 
 // === Multi-Timer Logic ===
 
