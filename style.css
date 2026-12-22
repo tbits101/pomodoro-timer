@@ -2957,7 +2957,9 @@ input:checked + .slider:before {
         margin-bottom: 1.15rem;
     }
 
-    .progress-ring {
+    .progress-ring,
+    .viz-segments,
+    .viz-pie {
         width: 220px;
         height: 220px;
     }
@@ -3947,6 +3949,13 @@ body:not(.light-theme) .guide-callout-icon {
         width: 190px;
         height: 190px;
         margin-bottom: 0.65rem;
+    }
+
+    .progress-ring,
+    .viz-segments,
+    .viz-pie {
+        width: 190px;
+        height: 190px;
     }
 
     .timer-display {

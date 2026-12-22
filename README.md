@@ -90,7 +90,7 @@ A beautiful, glassmorphism-styled timer application built with vanilla HTML, CSS
 - **Glassmorphism Design**: Modern UI with calm gradient backgrounds and accessible theme contrast.
 - **Category-Based Theming**: Color schemes adapt smoothly to the active category.
 - **Immediate Theme Switching**: Light/Dark/System/Vibrant themes with instant feedback (v1.10+).
-- **Responsive**: Optimized for desktop, tablet, and mobile viewports with zero horizontal overflow.
+- **Responsive**: Optimized for desktop, tablet, and mobile viewports with zero horizontal overflow. Centered radial segments and pie visualisations on narrow and landscape mobile screens (v1.22.1).
 - **Direct Timer Edit**: Click the timer text in countdown modes to type a custom time.
 
 ### 🔧 Task Management

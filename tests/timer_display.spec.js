@@ -174,4 +174,30 @@ test.describe('Central Timer Experience', () => {
         await expect(page.locator('#completion-subtitle')).toContainText('Long Break');
         await expect(page.locator('#completion-actions button').first()).toContainText('Long Break');
     });
+
+    test('should keep radial visualisations centered on mobile viewports', async ({ page }) => {
+        await page.setViewportSize({ width: 375, height: 812 });
+
+        // Sport defaults to radial segments
+        await page.click('button[data-category="sport"]', { force: true });
+        await expect(page.locator('#timer-visual-shell')).toHaveAttribute('data-visualisation', 'segments');
+
+        const segMetrics = await page.evaluate(() => {
+            const container = document.querySelector('.timer-container').getBoundingClientRect();
+            const svg = document.querySelector('#viz-segments-svg').getBoundingClientRect();
+            return {
+                cw: container.width,
+                ch: container.height,
+                sw: svg.width,
+                sh: svg.height,
+                dx: Math.abs((svg.left + svg.width / 2) - (container.left + container.width / 2)),
+                dy: Math.abs((svg.top + svg.height / 2) - (container.top + container.height / 2))
+            };
+        });
+
+        expect(segMetrics.sw).toBeCloseTo(segMetrics.cw, 1);
+        expect(segMetrics.sh).toBeCloseTo(segMetrics.ch, 1);
+        expect(segMetrics.dx).toBeLessThan(1.5);
+        expect(segMetrics.dy).toBeLessThan(1.5);
+    });
 });
